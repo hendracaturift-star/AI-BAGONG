@@ -1046,7 +1046,7 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
 })();
 </script>
 
-<script id="bagong-snapshot-v5">
+<script id="bagong-snapshot-v6">
 (function(){
   "use strict";
   const SNAP_TTL = 6 * 60 * 60 * 1000;
@@ -1054,8 +1054,21 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   const KNOWN_PFX = /(?:^|[\s_:/\-])(MLG|BLR|BTU|TAG|TRG|KDR|LMJ|PSR|PRO|STB|JBR|BWI|BDO|SDA|SBY|MJK|JBG|NGJ|MAD|PON|PCT|TBN|LMG|BJN|GSK|PBL|KRS|KTB|NJK)[-\s_]?(\d{3,4})(?!\d)/i;
   const GEN_SITE = /(?:^|[\s_:/\-])([A-Z]{3}\d{3,4})(?!\d)/i;
 
+  const FILES = [
+    "./data/dapot_malang.json",
+    "./data/asset_malang.json",
+    "./data/ransys_malang.json",
+    "./data/mae_full.json",
+    "./data/ransys_full.json",
+    "./data/asset_full_part1.json",
+    "./data/asset_full_part2.json",
+    "./data/asset_full_part3.json",
+    "./data/asset_full_part4_chunk1.txt",
+    "./data/asset_full_part5_chunk1.txt"
+  ];
+
   const state = {
-    loadedAt: 0, loading: null,
+    loadedAt: 0, loading: null, loadedFiles: [],
     headers: { dapot: [], antena: [], board: [], subrack: [], cabinet: [], r2g: [], r4g: [], r5g: [] },
     dapot: [], dapotMap: new Map(),
     antena: [], antenaBySite: new Map(),
@@ -1063,21 +1076,16 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     subracks: [], subracksBySite: new Map(),
     cabinets: [], cabinetsBySite: new Map(),
     ransys: { "2G": [], "4G": [], "5G": [] },
-    ransysBySite: new Map()
+    ransysBySite: new Map(),
+    rawChunks: []
   };
   let lastSiteId = "";
 
   function norm(s){ return String(s || "").trim(); }
   function up(s){ return norm(s).toUpperCase(); }
   function escRe(s){ return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
-  function toArray(v){ return Array.isArray(v) ? v : (v && Array.isArray(v.data) ? v.data : []); }
-  function extractHeaders(rows){
-    const set = new Set();
-    (rows || []).slice(0, 25).forEach(r => { if (r && typeof r === "object") Object.keys(r).forEach(k => set.add(k)); });
-    return Array.from(set);
-  }
   function pickField(obj, names){
-    if (!obj) return "";
+    if (!obj || typeof obj !== "object") return "";
     for (const k of names){ if (obj[k] != null && norm(obj[k]) !== "") return norm(obj[k]); }
     const keys = Object.keys(obj);
     for (const n of names){
@@ -1087,73 +1095,98 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     }
     return "";
   }
+  function extractHeaders(rows){
+    const set = new Set();
+    (rows || []).slice(0, 25).forEach(r => { if (r && typeof r === "object") Object.keys(r).forEach(k => set.add(k)); });
+    return Array.from(set);
+  }
   function pushBySite(map, row){
     const sid = up(pickField(row, ["site_id", "SiteID", "SIte ID", "Siteid", "siteId"]));
     if (!sid) return;
     if (!map.has(sid)) map.set(sid, []);
     map.get(sid).push(row);
   }
-  async function fetchJsonSnap(path, ms){
+  async function fetchSafe(path, ms){
     const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), ms || 15000);
+    const t = setTimeout(() => ac.abort(), ms || 20000);
     try {
       const res = await fetch(path + "?v=" + Math.floor(Date.now() / 60000), { cache: "no-store", signal: ac.signal });
-      return res.ok ? await res.json() : null;
+      if (!res.ok) return null;
+      const txt = await res.text();
+      try { return { ok: true, json: JSON.parse(txt), text: "" }; }
+      catch (_) { return { ok: true, json: null, text: txt }; }
     } catch (_) { return null; } finally { clearTimeout(t); }
   }
-  function indexSnapshots(dJson, aJson, rJson, extra){
-    const dArr = toArray(dJson);
-    const aArr = Array.isArray(aJson) ? aJson : (Array.isArray(aJson && aJson.antena) ? aJson.antena : toArray(aJson));
-    const bArr = (Array.isArray(aJson && aJson.board) ? aJson.board : []).concat(toArray(extra.board));
-    const sArr = (Array.isArray(aJson && aJson.subrack) ? aJson.subrack : []).concat(toArray(extra.subrack));
-    const cArr = (Array.isArray(aJson && aJson.cabinet) ? aJson.cabinet : []).concat(toArray(extra.cabinet));
-    const rRoot = (rJson && rJson.data && typeof rJson.data === "object") ? rJson.data : (rJson || {});
-    const r2 = Array.isArray(rRoot["2G"]) ? rRoot["2G"] : [];
-    const r4 = Array.isArray(rRoot["4G"]) ? rRoot["4G"] : [];
-    const r5 = Array.isArray(rRoot["5G"]) ? rRoot["5G"] : [];
-    const dMap = new Map();
-    dArr.forEach(r => { const sid = up(pickField(r, ["SiteID", "Siteid", "site_id"])); if (sid && !dMap.has(sid)) dMap.set(sid, r); });
-    const aMap = new Map(); aArr.forEach(r => pushBySite(aMap, r));
-    const bMap = new Map(); bArr.forEach(r => pushBySite(bMap, r));
-    const sMap = new Map(); sArr.forEach(r => pushBySite(sMap, r));
-    const cMap = new Map(); cArr.forEach(r => pushBySite(cMap, r));
-    const rMap = new Map();
-    [["2G", r2], ["4G", r4], ["5G", r5]].forEach(([tech, list]) => {
+  function ingestBundle(payload, sourceName){
+    if (!payload) return;
+    if (Array.isArray(payload.data)){
+      payload.data.forEach(r => {
+        if (sourceName.includes("dapot")) state.dapot.push(r);
+        else state.antena.push(r);
+      });
+    }
+    if (Array.isArray(payload.antena)) state.antena.push(...payload.antena);
+    if (payload.data && typeof payload.data === "object" && !Array.isArray(payload.data)){
+      ["2G", "4G", "5G"].forEach(tech => {
+        if (Array.isArray(payload.data[tech])) state.ransys[tech].push(...payload.data[tech]);
+      });
+    }
+    const sheets = payload.sheets && typeof payload.sheets === "object" ? payload.sheets : null;
+    if (sheets){
+      Object.entries(sheets).forEach(([tabName, sObj]) => {
+        const rows = Array.isArray(sObj && sObj.rows) ? sObj.rows : [];
+        const tl = String(tabName || "").toLowerCase();
+        if (tl.includes("dapot")) state.dapot.push(...rows);
+        else if (tl.includes("board")) state.boards.push(...rows);
+        else if (tl.includes("subrack")) state.subracks.push(...rows);
+        else if (tl.includes("cabinet")) state.cabinets.push(...rows);
+        else if (tl.includes("antena") || tl.includes("antenna")) state.antena.push(...rows);
+        else if (tl === "2g" || tl.includes("2g")) state.ransys["2G"].push(...rows);
+        else if (tl === "4g" || tl.includes("4g")) state.ransys["4G"].push(...rows);
+        else if (tl === "5g" || tl.includes("5g")) state.ransys["5G"].push(...rows);
+        else state.antena.push(...rows);
+      });
+    }
+  }
+  function rebuildIndex(){
+    state.dapotMap = new Map();
+    state.dapot.forEach(r => { const sid = up(pickField(r, ["SiteID", "Siteid", "site_id"])); if (sid && !state.dapotMap.has(sid)) state.dapotMap.set(sid, r); });
+    state.antenaBySite = new Map(); state.antena.forEach(r => pushBySite(state.antenaBySite, r));
+    state.boardsBySite = new Map(); state.boards.forEach(r => pushBySite(state.boardsBySite, r));
+    state.subracksBySite = new Map(); state.subracks.forEach(r => pushBySite(state.subracksBySite, r));
+    state.cabinetsBySite = new Map(); state.cabinets.forEach(r => pushBySite(state.cabinetsBySite, r));
+    state.ransysBySite = new Map();
+    [["2G", state.ransys["2G"]], ["4G", state.ransys["4G"]], ["5G", state.ransys["5G"]]].forEach(([tech, list]) => {
       list.forEach(r => {
         const sid = up(pickField(r, ["site_id", "SiteID"]));
         if (!sid) return;
-        if (!rMap.has(sid)) rMap.set(sid, { "2G": [], "4G": [], "5G": [] });
-        rMap.get(sid)[tech].push(r);
+        if (!state.ransysBySite.has(sid)) state.ransysBySite.set(sid, { "2G": [], "4G": [], "5G": [] });
+        state.ransysBySite.get(sid)[tech].push(r);
       });
     });
-    state.dapot = dArr; state.dapotMap = dMap;
-    state.antena = aArr; state.antenaBySite = aMap;
-    state.boards = bArr; state.boardsBySite = bMap;
-    state.subracks = sArr; state.subracksBySite = sMap;
-    state.cabinets = cArr; state.cabinetsBySite = cMap;
-    state.ransys = { "2G": r2, "4G": r4, "5G": r5 }; state.ransysBySite = rMap;
     state.headers = {
-      dapot: extractHeaders(dArr), antena: extractHeaders(aArr),
-      board: extractHeaders(bArr), subrack: extractHeaders(sArr), cabinet: extractHeaders(cArr),
-      r2g: extractHeaders(r2), r4g: extractHeaders(r4), r5g: extractHeaders(r5)
+      dapot: extractHeaders(state.dapot), antena: extractHeaders(state.antena),
+      board: extractHeaders(state.boards), subrack: extractHeaders(state.subracks), cabinet: extractHeaders(state.cabinets),
+      r2g: extractHeaders(state.ransys["2G"]), r4g: extractHeaders(state.ransys["4G"]), r5g: extractHeaders(state.ransys["5G"])
     };
-    state.loadedAt = Date.now();
   }
   async function ensureSnapshots(force){
     const now = Date.now();
-    if (!force && state.dapot.length && (now - state.loadedAt < SNAP_TTL)) return state;
+    if (!force && state.loadedAt && (now - state.loadedAt < SNAP_TTL)) return state;
     if (state.loading && !force) return state.loading;
     state.loading = (async () => {
-      const [dJson, aJson, rJson, brdJson, subJson, cabJson] = await Promise.all([
-        fetchJsonSnap("./data/dapot_malang.json", 15000),
-        fetchJsonSnap("./data/asset_malang.json", 15000),
-        fetchJsonSnap("./data/ransys_malang.json", 15000),
-        fetchJsonSnap("./data/board_malang.json", 10000),
-        fetchJsonSnap("./data/subrack_malang.json", 10000),
-        fetchJsonSnap("./data/cabinet_malang.json", 10000)
-      ]);
-      if (!dJson && !aJson && !rJson) throw new Error("Snapshot JSON belum dapat diakses");
-      indexSnapshots(dJson, aJson, rJson, { board: brdJson, subrack: subJson, cabinet: cabJson });
+      state.dapot = []; state.antena = []; state.boards = []; state.subracks = []; state.cabinets = [];
+      state.ransys = { "2G": [], "4G": [], "5G": [] }; state.rawChunks = []; state.loadedFiles = [];
+      const results = await Promise.all(FILES.map(f => fetchSafe(f, 20000)));
+      results.forEach((res, i) => {
+        if (!res || !res.ok) return;
+        const fname = FILES[i].split("/").pop();
+        state.loadedFiles.push(fname);
+        if (res.json) ingestBundle(res.json, fname);
+        else if (res.text) state.rawChunks.push({ name: fname, text: res.text });
+      });
+      rebuildIndex();
+      state.loadedAt = Date.now();
       return state;
     })().finally(() => { state.loading = null; });
     return state.loading;
@@ -1169,22 +1202,16 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     return m ? m[1].replace(/\s+/g, "").toUpperCase() : "";
   }
   function rowSummary(r){
-    return Object.entries(r || {}).filter(([_, v]) => norm(v) && norm(v) !== "-").slice(0, 10).map(([k, v]) => k + "=" + norm(v)).join(" | ");
+    return Object.entries(r || {}).filter(([_, v]) => norm(v) && norm(v) !== "-").slice(0, 12).map(([k, v]) => k + "=" + norm(v)).join(" | ");
   }
-  function searchDeviceGlobal(code){
+  function searchGlobal(code){
     const rx = new RegExp(escRe(code), "i");
     const pools = [
-      ["ASSET/ANTENA", state.antena],
-      ["BOARD", state.boards],
-      ["SUBRACK", state.subracks],
-      ["CABINET", state.cabinets],
-      ["DAPOT", state.dapot],
-      ["RANSYS 5G", state.ransys["5G"]],
-      ["RANSYS 4G", state.ransys["4G"]],
-      ["RANSYS 2G", state.ransys["2G"]]
+      ["BOARD", state.boards], ["SUBRACK", state.subracks], ["CABINET", state.cabinets],
+      ["ANTENA/ASSET", state.antena], ["DAPOT", state.dapot],
+      ["RANSYS 5G", state.ransys["5G"]], ["RANSYS 4G", state.ransys["4G"]], ["RANSYS 2G", state.ransys["2G"]]
     ];
-    const hits = [];
-    const sites = new Set();
+    const hits = []; const sites = new Set();
     pools.forEach(([lbl, arr]) => {
       (arr || []).forEach(r => {
         if (rx.test(JSON.stringify(r))){
@@ -1194,27 +1221,19 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
         }
       });
     });
+    state.rawChunks.forEach(ch => {
+      if (!rx.test(ch.text)) return;
+      const lines = ch.text.split(/\r?\n/).filter(l => rx.test(l)).slice(0, 10);
+      lines.forEach(l => { if (hits.length < 40) hits.push("• [" + ch.name + "] " + l.slice(0, 220)); });
+    });
     if (!hits.length){
-      const hdrInfo = "Header tersedia — antena: " + (state.headers.antena.join(", ") || "-") + " | board: " + (state.headers.board.join(", ") || "-") + " | dapot: " + (state.headers.dapot.slice(0, 12).join(", ") || "-");
-      return "Kode " + code + " tidak ditemukan di seluruh snapshot JSON Malang (" + state.dapot.length + " site, " + state.antena.length + " baris aset). " + hdrInfo;
+      return "Kode " + code + " tidak ditemukan di " + state.loadedFiles.length + " file (" + state.loadedFiles.join(", ") + "). Header board: " + (state.headers.board.join(", ") || "-") + " | antena: " + (state.headers.antena.join(", ") || "-");
     }
-    return "Hasil " + code + " di " + sites.size + " site (" + Array.from(sites).slice(0, 20).join(", ") + "):\n" + hits.join("\n");
-  }
-  function summarizeAssetSite(sid){
-    const aRows = state.antenaBySite.get(sid) || [];
-    const bRows = state.boardsBySite.get(sid) || [];
-    const sRows = state.subracksBySite.get(sid) || [];
-    const cRows = state.cabinetsBySite.get(sid) || [];
-    const uniqAnt = Array.from(new Set(aRows.map(r => [pickField(r, ["model", "desc"]), pickField(r, ["vendor"])].filter(Boolean).join(" / ")).filter(Boolean)));
-    return [
-      "Data Asset " + sid + " (header antena: " + (state.headers.antena.join(", ") || "-") + "):",
-      "• Antena: " + aRows.length + " baris | Tipe unik: " + (uniqAnt.join("; ") || "-"),
-      "• Board/Subrack/Cabinet: " + bRows.length + "/" + sRows.length + "/" + cRows.length + " baris"
-    ].join("\n");
+    return "Hasil " + code + " (" + hits.length + " cuplikan, " + sites.size + " site: " + Array.from(sites).slice(0, 20).join(", ") + "):\n" + hits.join("\n");
   }
   function uiFinish(userQ, botText, spokenText, diagVal){
     if (typeof appendMessage === "function"){ appendMessage("user", userQ); appendMessage("bot", botText); }
-    if (typeof setDiag === "function") setDiag("Snapshot v5", diagVal || "Global/Asset");
+    if (typeof setDiag === "function") setDiag("Snapshot v6", diagVal || "Multi-File");
     if (typeof setStatus === "function") setStatus("", "Siap.", "");
     try { if (typeof isBusy !== "undefined") isBusy = false; } catch (_) {}
     try { if (typeof window.__bagongBusySince !== "undefined") window.__bagongBusySince = 0; } catch (_) {}
@@ -1223,7 +1242,7 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   }
   function installHook(){
     const orig = window.askBagong;
-    if (typeof orig !== "function" || orig.__bagongSnapV5) return;
+    if (typeof orig !== "function" || orig.__bagongSnapV6) return;
     const wrapped = async function(question){
       const q = norm(question);
       if (!q) return orig.apply(this, arguments);
@@ -1232,35 +1251,37 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       }
       const sid = extractSiteId(q) || lastSiteId;
       if (extractSiteId(q)) lastSiteId = extractSiteId(q);
+      if (/\b(header|kolom|struktur\s*json|file\s*snapshot|status\s*data)\b/i.test(q)){
+        const t0 = performance.now();
+        await ensureSnapshots(false);
+        const st = window.BagongSnapshot.stats();
+        const ms = Math.round(performance.now() - t0);
+        uiFinish(q, "Files (" + st.files.length + "): " + st.files.join(", ") + "\nCounts: dapot=" + st.dapot + ", antena=" + st.antena + ", board=" + st.board + ", subrack=" + st.subrack + ", cabinet=" + st.cabinet + ", 2G/4G/5G=" + st.r2g + "/" + st.r4g + "/" + st.r5g + "\nHeaders board: " + (state.headers.board.join(", ") || "-") + "\nHeaders antena: " + (state.headers.antena.join(", ") || "-") + "\n(" + ms + " ms)", "Status snapshot siap.", ms + " ms");
+        return;
+      }
       const code = extractDeviceCode(q);
       if (code && !/\b(analisa|analisis|kenapa|saran)\b/i.test(q)){
         const t0 = performance.now();
-        try {
-          await ensureSnapshots(false);
-          const ans = searchDeviceGlobal(code);
-          const ms = Math.round(performance.now() - t0);
-          uiFinish(q, ans + "\n(" + ms + " ms)", "Pencarian " + code + " selesai.", code + " | " + ms + " ms");
-          return;
-        } catch (_) {}
-      }
-      if (/\b(data\s*asset|cek\s*asset|cek\s*aset|file\s*asset|json\s*asset)\b/i.test(q) && sid){
-        const t0 = performance.now();
-        try {
-          await ensureSnapshots(false);
-          const ans = summarizeAssetSite(sid);
-          const ms = Math.round(performance.now() - t0);
-          uiFinish(q, ans + "\n(" + ms + " ms)", "Ringkasan aset " + sid + " siap.", sid + " | " + ms + " ms");
-          return;
-        } catch (_) {}
+        await ensureSnapshots(false);
+        const ans = searchGlobal(code);
+        const ms = Math.round(performance.now() - t0);
+        uiFinish(q, ans + "\n(" + ms + " ms)", "Pencarian " + code + " selesai.", code + " | " + ms + " ms");
+        return;
       }
       return orig.apply(this, arguments);
     };
-    wrapped.__bagongSnapV5 = true;
+    wrapped.__bagongSnapV6 = true;
     window.askBagong = wrapped;
   }
   window.BagongSnapshot = Object.assign(window.BagongSnapshot || {}, {
     load: (force) => ensureSnapshots(!!force),
-    searchGlobal: async (code) => { await ensureSnapshots(false); return searchDeviceGlobal(code); }
+    searchGlobal: async (code) => { await ensureSnapshots(false); return searchGlobal(code); },
+    stats: () => ({
+      files: state.loadedFiles, dapot: state.dapot.length, antena: state.antena.length,
+      board: state.boards.length, subrack: state.subracks.length, cabinet: state.cabinets.length,
+      r2g: state.ransys["2G"].length, r4g: state.ransys["4G"].length, r5g: state.ransys["5G"].length,
+      rawChunks: state.rawChunks.length
+    })
   });
   installHook();
   window.addEventListener("DOMContentLoaded", installHook);
