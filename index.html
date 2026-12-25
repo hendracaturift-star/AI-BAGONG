@@ -408,7 +408,7 @@
       try {
         const u = new SpeechSynthesisUtterance(cleanForSpeech(text)); u.lang = "id-ID";
         const v = window.speechSynthesis.getVoices().find(x => /id[-_]id/i.test(x.lang)); if (v) u.voice = v;
-        isSpeaking = true; setStatus("speaking", "🔊 Berbicara (suara cadangan browser)...");
+        isSpeaking = true; setStatus("speaking", "🔊 Suara backend penuh — cek teks di layar");
         u.onend = u.onerror = () => { if (seq !== speechSeq) return; isSpeaking = false; if (standbyOn) enterAwakeWindow(12, "Silakan lanjut bicara"); resumeIfStandby(); };
         window.speechSynthesis.speak(u);
       } catch (_) { if (seq === speechSeq) { isSpeaking = false; resumeIfStandby(); } }
@@ -582,13 +582,57 @@ if (abortStreak >= 3) {
 window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
 (function lockCharonOverBrowserTTS(){
   if (!window.speechSynthesis) return;
+  let beepCtx = null;
+  let lastBeepAt = 0;
+
+  function playAlertBeep(){
+    try {
+      if (Date.now() - lastBeepAt < 1500) return;
+      lastBeepAt = Date.now();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!beepCtx || beepCtx.state === "closed") beepCtx = new AC();
+      if (beepCtx.state === "suspended") beepCtx.resume().catch(() => {});
+      const now = beepCtx.currentTime;
+      const osc = beepCtx.createOscillator();
+      const gain = beepCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.setValueAtTime(440, now + 0.11);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(beepCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    } catch (_) {}
+  }
+
+  function updateStatusHonest(){
+    const msg = "Kuota/TTS backend penuh — cek teks di layar";
+    try {
+      if (typeof setStatus === "function") {
+        setStatus(msg);
+        return;
+      }
+      const nodes = document.querySelectorAll("div,span,p");
+      for (const el of nodes) {
+        if (el.children.length === 0 && /suara cadangan browser/i.test(el.textContent || "")) {
+          el.textContent = msg;
+        }
+      }
+    } catch (_) {}
+  }
+
   const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
   window.speechSynthesis.speak = function(utt){
     try {
       const sel = document.querySelector("select");
       const v = sel ? String(sel.value || "") : "Charon";
       if (window.BAGONG_NO_BROWSER_TTS_FALLBACK && /^(Charon|Orus|Fenrir)$/i.test(v)) {
-        if (typeof setDiag === "function") setDiag("TTS", "Lewati fallback browser (502/backend)");
+        playAlertBeep();
+        if (typeof setDiag === "function") setDiag("TTS", "Kuota/TTS backend penuh — bunyi peringatan & teks aktif");
+        setTimeout(updateStatusHonest, 20);
         if (typeof isSpeaking !== "undefined") isSpeaking = false;
         if (typeof standbyOn !== "undefined" && standbyOn && typeof resumeIfStandby === "function") {
           setTimeout(() => resumeIfStandby(), 400);
