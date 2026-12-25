@@ -1064,7 +1064,9 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     "./data/asset_full_part2.json",
     "./data/asset_full_part3.json",
     "./data/asset_full_part4_chunk1.txt",
-    "./data/asset_full_part5_chunk1.txt"
+    "./data/asset_full_part5_chunk1.txt",
+    "./data/board_malang_part1.json",
+    "./data/board_malang_part2.json"
   ];
 
   const state = {
@@ -1130,6 +1132,17 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       ["2G", "4G", "5G"].forEach(tech => {
         if (Array.isArray(payload.data[tech])) state.ransys[tech].push(...payload.data[tech]);
       });
+    }
+    if (payload.sheet_name && Array.isArray(payload.rows)){
+      const sn = String(payload.sheet_name).toLowerCase();
+      if (sn.includes("board")) state.boards.push(...payload.rows);
+      else if (sn.includes("subrack")) state.subracks.push(...payload.rows);
+      else if (sn.includes("cabinet")) state.cabinets.push(...payload.rows);
+      else if (sn.includes("dapot")) state.dapot.push(...payload.rows);
+      else if (sn === "2g" || sn.includes("2g")) state.ransys["2G"].push(...payload.rows);
+      else if (sn === "4g" || sn.includes("4g")) state.ransys["4G"].push(...payload.rows);
+      else if (sn === "5g" || sn.includes("5g")) state.ransys["5G"].push(...payload.rows);
+      else state.antena.push(...payload.rows);
     }
     const sheets = payload.sheets && typeof payload.sheets === "object" ? payload.sheets : null;
     if (sheets){
