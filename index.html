@@ -781,19 +781,83 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     btnNow.type = "button";
     btnNow.textContent = "Report Sekarang";
     btnNow.onclick = () => bagongAutoReport5m_(true);
-    const btnWa = document.createElement("button");
-    btnWa.type = "button";
-    btnWa.textContent = "BC WA";
-    btnWa.onclick = sendWaBroadcast;
-    bar.append(btnToggle, btnNow, btnWa);
+    bar.append(btnToggle, btnNow);
     const syncBtn = document.getElementById("btnSync") || Array.from(document.querySelectorAll("button")).find(b => /sync data/i.test(b.textContent || ""));
     if (syncBtn && syncBtn.parentElement) syncBtn.parentElement.insertAdjacentElement("afterend", bar);
     else document.body.prepend(bar);
   }
   window.bagongAutoReport5m_ = bagongAutoReport5m_;
-  window.bagongSendWaBroadcast_ = sendWaBroadcast;
   window.addEventListener("DOMContentLoaded", () => { mountUI(); startTimer(); });
   if (document.readyState !== "loading") { mountUI(); startTimer(); }
+})();
+</script>
+<script>
+(function(){
+  const RE_BC_WA = /\b(bc|broadcast|kirim(\s+laporan)?)\b.*\b(wa|whatsapp)\b|\b(wa|whatsapp)\b.*\b(bc|broadcast)\b/i;
+  async function triggerBagongWaFromIntent(rawText){
+    const q = String(rawText || "").trim();
+    if (!RE_BC_WA.test(q)) return false;
+    let payloadText = "";
+    if (typeof window.bagongAutoReport5m_ === "function") {
+      try { await window.bagongAutoReport5m_(true); } catch (_) {}
+    }
+    try {
+      const r = await fetch("https://script.google.com/macros/s/AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah/exec?action=get_context", { cache: "no-store" });
+      const j = await r.json();
+      const pages = (j && j.pages) || {};
+      const d = (pages.team && (pages.team.data || pages.team)) || {};
+      const tr = (pages.tren_incident && (pages.tren_incident.data || pages.tren_incident)) || {};
+      const fmt = (arr) => Array.isArray(arr) ? arr.slice(0, 8).map(x => typeof x === "string" ? x : (x.name || x.personil || x.nama || x.site || x.site_id || "")).filter(Boolean).join(", ") : "";
+      payloadText = [
+        "*BC MONITORING TIM — BAGONG AI*",
+        `Waktu: ${new Date().toLocaleString("id-ID")}`,
+        `Total Tim: ${d.total ?? 0} | Onsite: ${d.onsite ?? 0} | OTW: ${d.otw ?? 0} | Standby: ${d.standby ?? 0}`,
+        `Site Down: ${d.total_down ?? tr.down_count ?? 0} | Mains Fail: ${d.total_mains ?? tr.mains_fail_count ?? 0}`,
+        fmt(d.onsite_list) ? `Onsite: ${fmt(d.onsite_list)}` : "",
+        fmt(d.otw_list) ? `OTW: ${fmt(d.otw_list)}` : "",
+        fmt(tr.top_down) ? `Top Down: ${fmt(tr.top_down)}` : ""
+      ].filter(Boolean).join("\n");
+    } catch (_) {}
+    if (typeof window.bagongDashboardBcWa === "function") {
+      try { window.bagongDashboardBcWa(payloadText); return true; } catch (_) {}
+    }
+    if (window.opener && !window.opener.closed) {
+      try { window.opener.postMessage({ type: "BAGONG_BC_WA", text: payloadText }, "*"); } catch (_) {}
+    }
+    if (payloadText) {
+      try { await navigator.clipboard.writeText(payloadText); } catch (_) {}
+      window.open("https://wa.me/?text=" + encodeURIComponent(payloadText), "_blank", "noopener");
+    }
+    const st = document.getElementById("statusText");
+    if (st) st.textContent = "Perintah BC WA diproses (teks disalin & WA dibuka).";
+    return true;
+  }
+  window.bagongTryWaIntent_ = triggerBagongWaFromIntent;
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target && ev.target.closest("button");
+    if (!btn) return;
+    if (/^kirim$/i.test((btn.textContent || "").trim())) {
+      const inp = document.querySelector("input[type='text'], textarea, #msgInput, #chatInput");
+      const val = inp && inp.value;
+      if (val && RE_BC_WA.test(val)) {
+        setTimeout(() => { triggerBagongWaFromIntent(val); }, 50);
+      }
+    }
+  }, true);
+  const origSpeak = window.speechSynthesis && window.speechSynthesis.speak;
+  if (origSpeak && !window.__bagongWaVoiceHooked) {
+    window.__bagongWaVoiceHooked = true;
+    const lt = document.getElementById("liveTranscript");
+    if (lt) {
+      new MutationObserver(() => {
+        const t = (lt.textContent || "").trim();
+        if (RE_BC_WA.test(t) && t !== window.__lastWaVoiceCmd) {
+          window.__lastWaVoiceCmd = t;
+          triggerBagongWaFromIntent(t);
+        }
+      }).observe(lt, { childList: true, characterData: true, subtree: true });
+    }
+  }
 })();
 </script>
 </body>
