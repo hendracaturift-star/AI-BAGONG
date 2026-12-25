@@ -706,6 +706,29 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   function speakNow(text){
     const voiceBtn = Array.from(document.querySelectorAll("button")).find(b => /suara:\s*off/i.test(b.textContent || ""));
     if (voiceBtn) return;
+    let spoke = false;
+    if ("speechSynthesis" in window) {
+      try {
+        const voices = window.speechSynthesis.getVoices() || [];
+        const idVoice = voices.find(v => /id(-|_)?ID/i.test(v.lang));
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "id-ID";
+        if (idVoice) u.voice = idVoice;
+        u.rate = 1.0;
+        u.onerror = () => { const t = Array.from(document.querySelectorAll("button")).find(b => /tes suara/i.test(b.textContent || "")); if (t) t.click(); };
+        setTimeout(() => { try { window.speechSynthesis.speak(u); } catch(_){} }, 80);
+        spoke = true;
+      } catch (e) { showOutput("TTS lokal gagal: " + e.message, true); }
+    }
+    if (!spoke) {
+      const t = Array.from(document.querySelectorAll("button")).find(b => /tes suara/i.test(b.textContent || ""));
+      if (t) t.click();
+    }
+  }
+  function _unused_speakNow(text){
+    const voiceBtn = Array.from(document.querySelectorAll("button")).find(b => /suara:\s*off/i.test(b.textContent || ""));
+    if (voiceBtn) return;
     if ("speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
