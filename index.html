@@ -578,5 +578,27 @@ if (abortStreak >= 3) {
   document.addEventListener("pointerdown", tryArm, { once: true });
 })();
 </script>
+<script>
+window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
+(function lockCharonOverBrowserTTS(){
+  if (!window.speechSynthesis) return;
+  const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+  window.speechSynthesis.speak = function(utt){
+    try {
+      const sel = document.querySelector("select");
+      const v = sel ? String(sel.value || "") : "Charon";
+      if (window.BAGONG_NO_BROWSER_TTS_FALLBACK && /^(Charon|Orus|Fenrir)$/i.test(v)) {
+        if (typeof setDiag === "function") setDiag("TTS", "Lewati fallback browser (502/backend)");
+        if (typeof isSpeaking !== "undefined") isSpeaking = false;
+        if (typeof standbyOn !== "undefined" && standbyOn && typeof resumeIfStandby === "function") {
+          setTimeout(() => resumeIfStandby(), 400);
+        }
+        return;
+      }
+    } catch (_) {}
+    return origSpeak(utt);
+  };
+})();
+</script>
 </body>
 </html>
