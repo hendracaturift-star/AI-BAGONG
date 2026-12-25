@@ -4926,6 +4926,32 @@
             refreshLiveSheetsOnly(false);
         }, 10000);
     </script>
+<script>
+(function(){
+  function applyBagongWa(text){
+    if (typeof window.openWaBroadcastModal === "function") {
+      try { window.openWaBroadcastModal(); } catch (_) {}
+    } else {
+      const btn = document.getElementById("btnOpenWaBroadcast");
+      if (btn) btn.click();
+    }
+    if (text) {
+      setTimeout(() => {
+        const ta = document.querySelector(".wa-modal-textarea, textarea[id*='wa'], textarea[id*='broadcast']");
+        if (ta) { ta.value = text; ta.dispatchEvent(new Event("input", { bubbles: true })); }
+      }, 150);
+    }
+  }
+  window.addEventListener("message", (ev) => {
+    const d = ev && ev.data;
+    if (d && d.type === "BAGONG_BC_WA") applyBagongWa(d.text || "");
+  });
+  window.addEventListener("storage", (ev) => {
+    if (ev.key !== "BAGONG_BC_WA_CMD" || !ev.newValue) return;
+    try { const cmd = JSON.parse(ev.newValue); if (cmd && cmd.text) applyBagongWa(cmd.text); } catch (_) {}
+  });
+})();
+</script>
 </body>
 </html>
 <!-- ============================================================ -->

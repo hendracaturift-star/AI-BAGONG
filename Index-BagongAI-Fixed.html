@@ -6728,5 +6728,34 @@ document.addEventListener("visibilitychange", () => {
   if (btn) btn.addEventListener("click", openBagongPopout);
 })();
 </script>
+<script>
+(function(){
+  let lastTs = 0;
+  function applyBagongWa(text, ts){
+    if (ts && ts <= lastTs) return;
+    if (ts) lastTs = ts;
+    if (typeof window.openWaBroadcastModal === "function") {
+      try { window.openWaBroadcastModal(); } catch (_) {}
+    } else {
+      const btn = document.getElementById("btnWaBroadcast");
+      if (btn) btn.click();
+    }
+    if (text) {
+      setTimeout(() => {
+        const ta = document.getElementById("waBroadcastText") || document.querySelector(".wa-textarea, .wa-modal-textarea, textarea[id*='wa']");
+        if (ta) { ta.value = text; ta.dispatchEvent(new Event("input", { bubbles: true })); }
+      }, 180);
+    }
+  }
+  window.addEventListener("message", (ev) => {
+    const d = ev && ev.data;
+    if (d && d.type === "BAGONG_BC_WA") applyBagongWa(d.text || "", Date.now());
+  });
+  window.addEventListener("storage", (ev) => {
+    if (ev.key !== "BAGONG_BC_WA_CMD" || !ev.newValue) return;
+    try { const cmd = JSON.parse(ev.newValue); if (cmd && cmd.text) applyBagongWa(cmd.text, cmd.ts || Date.now()); } catch (_) {}
+  });
+})();
+</script>
 </body>
 </html>

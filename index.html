@@ -821,7 +821,7 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     if (typeof window.bagongDashboardBcWa === "function") {
       try { window.bagongDashboardBcWa(payloadText); return true; } catch (_) {}
     }
-    if (window.opener && !window.opener.closed) {
+    try { localStorage.setItem("BAGONG_BC_WA_CMD", JSON.stringify({ ts: Date.now(), text: payloadText })); } catch (_) {} if (window.opener && !window.opener.closed) {
       try { window.opener.postMessage({ type: "BAGONG_BC_WA", text: payloadText }, "*"); } catch (_) {}
     }
     if (payloadText) {
