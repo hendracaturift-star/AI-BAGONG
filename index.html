@@ -1217,7 +1217,42 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   function rowSummary(r){
     return Object.entries(r || {}).filter(([_, v]) => norm(v) && norm(v) !== "-").slice(0, 12).map(([k, v]) => k + "=" + norm(v)).join(" | ");
   }
-  function searchGlobal(code){
+  function collectSiteMatches(code){
+    const rx = new RegExp(escRe(code), "i");
+    const pools = [
+      ["BOARD", state.boards], ["SUBRACK", state.subracks], ["CABINET", state.cabinets],
+      ["ANTENA/ASSET", state.antena], ["DAPOT", state.dapot],
+      ["RANSYS 5G", state.ransys["5G"]], ["RANSYS 4G", state.ransys["4G"]], ["RANSYS 2G", state.ransys["2G"]]
+    ];
+    const hits = []; const sites = new Set();
+    pools.forEach(([lbl, arr]) => {
+      (arr || []).forEach(r => {
+        if (rx.test(JSON.stringify(r))){
+          const sid = up(pickField(r, ["site_id", "SiteID", "SIte ID", "Siteid"]));
+          if (sid) sites.add(sid);
+          if (hits.length < 30) hits.push("• [" + lbl + (sid ? " " + sid : "") + "] " + rowSummary(r));
+        }
+      });
+    });
+    state.rawChunks.forEach(ch => {
+      if (!rx.test(ch.text)) return;
+      const lines = ch.text.split(/\r?\n/).filter(l => rx.test(l)).slice(0, 10);
+      lines.forEach(l => {
+        const m = l.match(KNOWN_PFX) || l.match(GEN_SITE);
+        if (m) sites.add((m[1] + (m[2] || "")).toUpperCase());
+        if (hits.length < 40) hits.push("• [" + ch.name + "] " + l.slice(0, 220));
+      });
+    });
+    return { sites: Array.from(sites).sort(), hits };
+  }
+  function searchSitesOnly(code){
+    const { sites } = collectSiteMatches(code);
+    if (!sites.length) return "Tidak ada Site ID untuk " + code + ".";
+    return code + " (" + sites.length + " site): " + sites.join(", ");
+  }
+  function searchGlobal(code, opts){
+    if (opts && opts.idsOnly) return searchSitesOnly(code);
+    const { sites, hits } = collectSiteMatches(code);
     const rx = new RegExp(escRe(code), "i");
     const pools = [
       ["BOARD", state.boards], ["SUBRACK", state.subracks], ["CABINET", state.cabinets],
@@ -1276,7 +1311,8 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       if (code && !/\b(analisa|analisis|kenapa|saran)\b/i.test(q)){
         const t0 = performance.now();
         await ensureSnapshots(false);
-        const ans = searchGlobal(code);
+        const idsOnly = /\b(site\s*id|daftar\s*site|cuma\s*site|hanya\s*site|list\s*site|mana\s*saja)\b/i.test(q);
+        const ans = searchGlobal(code, { idsOnly });
         const ms = Math.round(performance.now() - t0);
         uiFinish(q, ans + "\n(" + ms + " ms)", "Pencarian " + code + " selesai.", code + " | " + ms + " ms");
         return;
@@ -1288,7 +1324,8 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   }
   window.BagongSnapshot = Object.assign(window.BagongSnapshot || {}, {
     load: (force) => ensureSnapshots(!!force),
-    searchGlobal: async (code) => { await ensureSnapshots(false); return searchGlobal(code); },
+    searchGlobal: async (code, opts) => { await ensureSnapshots(false); return searchGlobal(code, opts); },
+    searchSites: async (code) => { await ensureSnapshots(false); return searchSitesOnly(code); },
     stats: () => ({
       files: state.loadedFiles, dapot: state.dapot.length, antena: state.antena.length,
       board: state.boards.length, subrack: state.subracks.length, cabinet: state.cabinets.length,
