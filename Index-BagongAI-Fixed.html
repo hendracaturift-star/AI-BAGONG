@@ -6595,9 +6595,93 @@ function installBagongV2Hooks_() {
   }
 }
 
+let __bagongBcWaBusy = false;
+async function executeBagongBcWaDirect_(q) {
+  if (__bagongBcWaBusy) {
+    const busyMsg = "Broadcast WA sedang diproses, tunggu sebentar ya.";
+    appendAiMessage("bot", busyMsg);
+    speakAiText(busyMsg);
+    return;
+  }
+  __bagongBcWaBusy = true;
+  appendAiMessage("user", q);
+  if (typeof setAiVoiceStatus === "function") setAiVoiceStatus("awake", "📲 Menyiapkan & mengirim Broadcast WA...");
+  appendAiMessage("bot", "Siap, sedang menyiapkan data dashboard & Sheet BC lalu mengirim ke Group WA...");
+  try {
+    if (typeof loadBcTextFromSheetAndGas !== "function") {
+      throw new Error("Generator BC (loadBcTextFromSheetAndGas) tidak tersedia.");
+    }
+    const result = await loadBcTextFromSheetAndGas();
+    const msg = String((result && result.text) || "").trim();
+    if (!msg) throw new Error("Teks BC kosong.");
+
+    const url = (typeof BC_GAS_URL !== "undefined" && BC_GAS_URL)
+      ? BC_GAS_URL
+      : "https://script.google.com/macros/s/AKfycbxxd9_-IXY_ayU_OqMQDlRBUDjE6N_geSFXOimK45ht89qnsLdSN7b_VLMeihMJFAPoMA/exec";
+
+    const doFetch = async (u, opt) => {
+      if (typeof fetchWithTimeout === "function") return await fetchWithTimeout(u, opt, 20000);
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), 20000);
+      try { return await fetch(u, Object.assign({}, opt, { signal: ac.signal })); }
+      finally { clearTimeout(t); }
+    };
+
+    let data = null, lastErr = "";
+    try {
+      const rPost = await doFetch(url, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "bc_wa", message: msg })
+      });
+      data = JSON.parse(await rPost.text());
+    } catch (e1) { lastErr = e1 && e1.message ? e1.message : String(e1); }
+
+    if (!data) {
+      try {
+        const rGet = await doFetch(`${url}?action=bc_wa&message=${encodeURIComponent(msg)}&_t=${Date.now()}`, {
+          method: "GET", cache: "no-store", redirect: "follow"
+        });
+        data = JSON.parse(await rGet.text());
+      } catch (e2) { lastErr = (e2 && e2.message ? e2.message : String(e2)) || lastErr; }
+    }
+
+    if (data && data.ok) {
+      const info = data.message || "Broadcast berhasil terkirim ke Group WA!";
+      const ta = document.getElementById("waBroadcastText");
+      if (ta) ta.value = msg;
+      appendAiMessage("bot", `✅ ${info}\n(Sumber: ${result.source || "Sheet BC"})`);
+      speakAiText("Siap! Broadcast monitoring sudah terkirim ke grup WhatsApp.");
+    } else {
+      const errMsg = (data && data.message) ? data.message : (lastErr || "Cek deployment Web App GAS");
+      appendAiMessage("bot", `❌ Gagal mengirim Broadcast WA: ${errMsg}`);
+      speakAiText("Maaf, gagal mengirim broadcast WhatsApp. Silakan cek pesan error di layar.");
+    }
+  } catch (err) {
+    const errMsg = err && err.message ? err.message : String(err);
+    appendAiMessage("bot", `❌ Gagal memproses Broadcast WA: ${errMsg}`);
+    speakAiText("Maaf, gagal memproses broadcast WhatsApp.");
+  } finally {
+    setTimeout(() => { __bagongBcWaBusy = false; }, 4000);
+    if (typeof setAiVoiceStatus === "function") setAiVoiceStatus("", "Siap.");
+  }
+}
+
 async function processBagongQuery(question, spoken = false) {
   const q = String(question || "").trim();
   if (!q) return;
+
+  // Perintah langsung Broadcast WA via GAS (tidak dilempar ke Gemini)
+  const isDraftOrQuestion = /\b(draft|draf|template|contoh|konsep|kenapa|mengapa|error|gagal|belum|tidak|gak|ga|bukan|cara|bagaimana|apa\s+itu)\b/i.test(q);
+  const isBcWaCmd = /\b(bc|broadcast)\s+(?:ke\s+|grup\s+|group\s+){0,3}(wa|whatsapp)\b/i.test(q)
+    || /\b(wa|whatsapp)\s+(bc|broadcast)\b/i.test(q)
+    || /\b(kirim(kan)?|send|share|lempar)\b(?:[\s,]+(?:laporan|update|info|monitoring|status|bc|broadcast|tim|team|sekarang|dong|ya|aja|langsung|ke|grup|group)){0,6}[\s,]+(wa|whatsapp)\b/i.test(q)
+    || /\b(kirim(kan)?)\s+(wa|whatsapp)\s+(team|tim|grup|group|laporan|update|monitoring)\b/i.test(q);
+  if (!isDraftOrQuestion && isBcWaCmd) {
+    await executeBagongBcWaDirect_(q);
+    return;
+  }
 
   // Perintah kontrol layar/refresh dieksekusi langsung di browser
   if (/\b(?:buka\s+layar|buka\s+chat|tampilkan\s+chat|buka\s+jendela|tutup\s+layar|tutup\s+chat|sembunyikan|refresh|muat ulang|perbarui data|update data)\b/i.test(q) && q.split(/\s+/).length <= 5) {
