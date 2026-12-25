@@ -950,6 +950,35 @@
   color: var(--text-muted);
 }
   
+
+/* FIX TOMBOL & JUDUL BAGONG AI */
+#btnOpenAi {
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  padding: 0.5rem 0.875rem !important;
+  border-radius: 0.5rem !important;
+  font-size: 0.75rem !important;
+  line-height: 1rem !important;
+  background: rgba(8, 145, 178, 0.2) !important;
+  color: #67e8f9 !important;
+  border: 1px solid rgba(6, 182, 212, 0.5) !important;
+  box-shadow: none !important;
+  animation: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.375rem !important;
+}
+#btnOpenAi:hover {
+  background: rgba(8, 145, 178, 0.4) !important;
+}
+#btnOpenAi::before, #btnOpenAi::after {
+  content: none !important;
+  display: none !important;
+}
+#aiModalOverlay .wa-modal-title {
+  color: #f8fafc !important;
+}
 </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -1023,12 +1052,7 @@
                 <i class="fa-solid fa-id-badge text-cyan-400"></i> Nama PIC
             </button>
 
-            <button type="button" id="btnOpenAi" onclick="openAiAssistantModal()"
-                title="Bagong AI - Suara, Analisa & BC WA" aria-label="Bagong AI"
-                class="btn-ai-trigger bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-400/60 font-bold transition cursor-pointer shadow-sm">
-                <i class="fa-solid fa-robot text-cyan-300 text-sm"></i>
-                <span>Bagong AI</span>
-            </button>
+            <button type="button" id="btnOpenAi" onclick="openAiAssistantModal()" title="Bagong AI - Analisa & BC WA" aria-label="Bagong AI" class="bg-cyan-600/20 hover:bg-cyan-600/40 text-cyan-300 border border-cyan-500/50 text-xs font-bold px-3.5 py-2 rounded-lg transition cursor-pointer flex items-center gap-1.5 shadow-sm"><span>Bagong AI</span></button>
 
             <button type="button" onclick="openWaBroadcastModal()" id="btnOpenWaBroadcast"
                 title="Preview & kirim broadcast ke Group WA"
@@ -5294,7 +5318,7 @@
 <div id="aiModalOverlay" class="wa-modal-overlay" onclick="if(event.target === this) closeAiAssistantModal()">
   <div class="wa-modal-card ai-modal-card">
     <div class="wa-modal-header">
-      <div class="wa-modal-title"><span>AI BAGONG AI — NOP MALANG MBOIS</span></div>
+      <div class="wa-modal-title"><span>BAGONG AI — NOP MALANG MBOIS</span></div>
       <button type="button" class="wa-modal-close" onclick="closeAiAssistantModal()" title="Tutup">×</button>
     </div>
 
