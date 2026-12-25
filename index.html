@@ -1046,5 +1046,333 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
 })();
 </script>
 
+<script id="bagong-snapshot-v1">
+(function(){
+  "use strict";
+  const PROXY_HINT = "AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah";
+  const SNAP_TTL = 6 * 60 * 60 * 1000;
+  const BAD_PFX = /^(BTS|LTE|GSM|DCS|AAU|RRU|BBU|EMU|TDD|FDD|CRS|PRB|EAR|PCI|LAC|TAC|KPI|RET|PSU|MCB|NEO|HUB|USB|COM|MAC|CPU|RAM|ROM|PDF|CSV|PNG|JPG|API|URL|GAS|APP)\d/i;
+  const KNOWN_PFX = /(?:^|[\s_:/\-])(MLG|BLR|BTU|TAG|TRG|KDR|LMJ|PSR|PRO|STB|JBR|BWI|BDO|SDA|SBY|MJK|JBG|NGJ|MAD|PON|PCT|TBN|LMG|BJN|GSK|PBL|KRS|KTB|NJK)[-\s_]?(\d{3,4})(?!\d)/i;
+  const GEN_SITE = /(?:^|[\s_:/\-])([A-Z]{3}\d{3,4})(?!\d)/i;
+
+  const state = {
+    loadedAt: 0,
+    loading: null,
+    dapot: [],
+    dapotMap: new Map(),
+    antena: [],
+    antenaBySite: new Map(),
+    ransys: { "2G": [], "4G": [], "5G": [] },
+    ransysBySite: new Map(),
+    meta: {}
+  };
+  let pendingCtx = "";
+
+  function norm(s){ return String(s || "").trim(); }
+  function up(s){ return norm(s).toUpperCase(); }
+
+  function pickField(obj, names){
+    if (!obj) return "";
+    for (const k of names){
+      if (obj[k] != null && norm(obj[k]) !== "") return norm(obj[k]);
+    }
+    const keys = Object.keys(obj);
+    for (const n of names){
+      const nl = n.toLowerCase();
+      const hit = keys.find(k => k.toLowerCase() === nl);
+      if (hit && obj[hit] != null && norm(obj[hit]) !== "") return norm(obj[hit]);
+    }
+    return "";
+  }
+
+  async function fetchJsonSnap(path, ms){
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), ms || 15000);
+    try {
+      const res = await fetch(path + "?v=" + Math.floor(Date.now() / 60000), { cache: "no-store", signal: ac.signal });
+      if (!res.ok) throw new Error(path + " HTTP " + res.status);
+      return await res.json();
+    } finally { clearTimeout(t); }
+  }
+
+  function indexSnapshots(dJson, aJson, rJson){
+    const dArr = Array.isArray(dJson) ? dJson : (Array.isArray(dJson && dJson.data) ? dJson.data : []);
+    const aArr = Array.isArray(aJson) ? aJson : (Array.isArray(aJson && aJson.antena) ? aJson.antena : (Array.isArray(aJson && aJson.data) ? aJson.data : []));
+    const rRoot = (rJson && rJson.data && typeof rJson.data === "object") ? rJson.data : (rJson || {});
+    const r2 = Array.isArray(rRoot["2G"]) ? rRoot["2G"] : [];
+    const r4 = Array.isArray(rRoot["4G"]) ? rRoot["4G"] : [];
+    const r5 = Array.isArray(rRoot["5G"]) ? rRoot["5G"] : [];
+
+    const dMap = new Map();
+    dArr.forEach(row => {
+      const sid = up(pickField(row, ["SiteID", "Siteid", "site_id", "siteId"]));
+      if (sid && !dMap.has(sid)) dMap.set(sid, row);
+    });
+
+    const aMap = new Map();
+    aArr.forEach(row => {
+      const sid = up(pickField(row, ["site_id", "SiteID", "SIte ID", "siteId"]));
+      if (!sid) return;
+      if (!aMap.has(sid)) aMap.set(sid, []);
+      aMap.get(sid).push(row);
+    });
+
+    const rMap = new Map();
+    [["2G", r2], ["4G", r4], ["5G", r5]].forEach(([tech, list]) => {
+      list.forEach(row => {
+        const sid = up(pickField(row, ["site_id", "SiteID", "siteId"]));
+        if (!sid) return;
+        if (!rMap.has(sid)) rMap.set(sid, { "2G": [], "4G": [], "5G": [] });
+        rMap.get(sid)[tech].push(row);
+      });
+    });
+
+    state.dapot = dArr;
+    state.dapotMap = dMap;
+    state.antena = aArr;
+    state.antenaBySite = aMap;
+    state.ransys = { "2G": r2, "4G": r4, "5G": r5 };
+    state.ransysBySite = rMap;
+    state.meta = {
+      dapot_updated: (dJson && dJson.updated_at) || "",
+      asset_updated: (aJson && aJson.updated_at) || "",
+      ransys_updated: (rJson && rJson.updated_at) || ""
+    };
+    state.loadedAt = Date.now();
+  }
+
+  async function ensureSnapshots(force){
+    const now = Date.now();
+    if (!force && state.dapot.length && (now - state.loadedAt < SNAP_TTL)) return state;
+    if (state.loading && !force) return state.loading;
+    state.loading = (async () => {
+      const [dJson, aJson, rJson] = await Promise.all([
+        fetchJsonSnap("./data/dapot_malang.json", 15000).catch(() => null),
+        fetchJsonSnap("./data/asset_malang.json", 15000).catch(() => null),
+        fetchJsonSnap("./data/ransys_malang.json", 15000).catch(() => null)
+      ]);
+      if (!dJson && !aJson && !rJson) throw new Error("Snapshot JSON di ./data/ belum dapat diakses");
+      indexSnapshots(dJson, aJson, rJson);
+      return state;
+    })().finally(() => { state.loading = null; });
+    return state.loading;
+  }
+
+  function extractSiteId(text){
+    const t = String(text || "");
+    const m1 = t.match(KNOWN_PFX);
+    if (m1) return (m1[1] + m1[2]).toUpperCase();
+    const m2 = t.match(GEN_SITE);
+    if (m2 && !BAD_PFX.test(m2[1])) return m2[1].toUpperCase();
+    return "";
+  }
+
+  function findSitesByName(text){
+    if (!state.dapot.length) return [];
+    const clean = String(text || "").toLowerCase()
+      .replace(/\b(cek|data|info|detail|status|site|dapot|antena|antenna|azimuth|tilt|tinggi|band|sector|sektor|asset|aset|sn|serial|lokasi|desa|kecamatan|kabupaten|analisa|analisis|kenapa|saran|tolong|bagong|hai|dong|ya|yg|yang|di|ke|dari|untuk|berapa|siapa|apa)\b/g, " ")
+      .replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (clean.length < 4) return [];
+    const hits = [];
+    for (const row of state.dapot){
+      const hay = [
+        pickField(row, ["Site Name", "eNodeb Name", "site_name"]),
+        pickField(row, ["Desa", "Kecamatan", "Kabupaten"])
+      ].join(" ").toLowerCase();
+      if (hay.includes(clean)) hits.push(row);
+      if (hits.length >= 6) break;
+    }
+    return hits;
+  }
+
+  function formatDapot(sid, row){
+    if (!row) return "";
+    const nm = pickField(row, ["Site Name", "eNodeb Name"]) || "-";
+    const cl = pickField(row, ["Class SWFM"]).replace(/\*/g, "") || "-";
+    const loc = [pickField(row, ["Desa"]), pickField(row, ["Kecamatan"]), pickField(row, ["Kabupaten"])].filter(Boolean).join(", ");
+    const coord = [pickField(row, ["Latitude"]), pickField(row, ["Longitude"])].filter(Boolean).join(", ");
+    const bt = pickField(row, ["Type Battery"]).replace(/\*/g, "") || "-";
+    const bbt = pickField(row, ["BBT Estimasi"]) || "-";
+    const sn = pickField(row, ["SN Lithium"]) || "-";
+    const gn = pickField(row, ["Genset"]) || "-";
+    const tr = [pickField(row, ["Transport"]), pickField(row, ["Transport Type"])].filter(Boolean).join(" / ") || "-";
+    const to = pickField(row, ["TO", "FOP & MS Sept"]) || "-";
+    const pm = [pickField(row, ["Periode PM Site"]), pickField(row, ["Status PM Atas Audit Antenna + RRU"])].filter(Boolean).join(" / ") || "-";
+    return [
+      "DAPOT " + sid + " - " + nm + " [" + cl + "]",
+      "Lokasi: " + (loc || "-") + (coord ? " (" + coord + ")" : ""),
+      "Vendor/TO: " + (pickField(row, ["Vendor"]) || "-") + " | " + to + " | Transport: " + tr,
+      "Power: Battery " + bt + " | BBT Est: " + bbt + " | Genset: " + gn,
+      "SN Lithium: " + sn + " | PM: " + pm
+    ].join("\n");
+  }
+
+  function formatAsset(sid, rows){
+    if (!rows || !rows.length) return "";
+    const lines = ["ASSET ANTENA (" + rows.length + " baris):"];
+    rows.slice(0, 10).forEach(r => {
+      const desc = pickField(r, ["desc", "Antenna Description", "model"]) || "Unit";
+      const sn = pickField(r, ["sn", "Serial Number", "SN(Bar Code)"]) || "-";
+      const vnd = pickField(r, ["vendor", "Vendor Name"]) || "-";
+      lines.push("  - " + desc + " | " + vnd + " | SN: " + sn);
+    });
+    if (rows.length > 10) lines.push("  ...+" + (rows.length - 10) + " unit lagi");
+    return lines.join("\n");
+  }
+
+  function formatRansys(sid, bundle){
+    if (!bundle) return "";
+    const lines = [];
+    ["2G", "4G", "5G"].forEach(tech => {
+      const rows = bundle[tech] || [];
+      if (!rows.length) return;
+      const sample = rows.slice(0, 6).map(r => {
+        const band = pickField(r, ["band"]) || tech;
+        const az = pickField(r, ["azimuth"]) || "-";
+        const et = pickField(r, ["etilt", "electrical_tilt"]) || "-";
+        const mt = pickField(r, ["mtilt", "mechanical_tilt"]) || "-";
+        const h = pickField(r, ["height", "antenna_height"]) || "-";
+        const ant = pickField(r, ["antenna", "antenna_type"]) || "-";
+        const ret = pickField(r, ["ret", "ret_nonret"]) || "-";
+        return band + " (Az:" + az + " E/M:" + et + "/" + mt + " H:" + h + "m " + ant + " " + ret + ")";
+      });
+      lines.push("RANSYS " + tech + " (" + rows.length + " row): " + sample.join(" | "));
+    });
+    return lines.join("\n");
+  }
+
+  function searchSn(snRaw){
+    const sn = up(snRaw).replace(/[^A-Z0-9\-_]/g, "");
+    if (sn.length < 5) return "Format SN minimal 5 karakter.";
+    const hits = [];
+    for (const row of state.antena){
+      const val = up(pickField(row, ["sn", "Serial Number", "SN(Bar Code)"]));
+      if (val && val.includes(sn)){
+        hits.push("ANTENA " + up(pickField(row, ["site_id"])) + " | " + (pickField(row, ["desc"]) || "-") + " | SN: " + val);
+        if (hits.length >= 10) break;
+      }
+    }
+    for (const [sid, row] of state.dapotMap.entries()){
+      const val = up(pickField(row, ["SN Lithium"]));
+      if (val && val.includes(sn)){
+        hits.push("DAPOT Lithium " + sid + " | SN: " + val);
+        if (hits.length >= 15) break;
+      }
+    }
+    return hits.length ? ("Hasil SN " + sn + ":\n" + hits.join("\n")) : ("SN " + sn + " tidak ditemukan di snapshot Malang.");
+  }
+
+  function uiFinish(userQ, botText, spokenText, diagVal){
+    if (typeof appendMessage === "function"){ appendMessage("user", userQ); appendMessage("bot", botText); }
+    if (typeof setDiag === "function") setDiag("Snapshot Malang", diagVal || "Instan");
+    if (typeof setStatus === "function") setStatus("", "Siap.", "");
+    try { if (typeof isBusy !== "undefined") isBusy = false; } catch (_) {}
+    try { if (typeof window.__bagongBusySince !== "undefined") window.__bagongBusySince = 0; } catch (_) {}
+    const sp = (typeof speakServer === "function") ? speakServer : window.speakServer;
+    if (spokenText && typeof sp === "function"){ try { Promise.resolve(sp(spokenText)).catch(() => {}); } catch (_) {} }
+  }
+
+  const __origFetch = window.fetch;
+  if (typeof __origFetch === "function"){
+    window.fetch = function(input, init){
+      try {
+        const url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+        if (pendingCtx && url.includes(PROXY_HINT) && init && typeof init.body === "string" && String(init.method || "GET").toUpperCase() === "POST"){
+          const bodyObj = JSON.parse(init.body);
+          if (bodyObj && bodyObj.action !== "tts" && bodyObj.action !== "get_context"){
+            const key = ["question", "message", "query", "prompt", "text"].find(k => typeof bodyObj[k] === "string");
+            if (key){
+              bodyObj[key] = bodyObj[key] + "\n\n[SNAPSHOT MALANG]\n" + pendingCtx;
+              pendingCtx = "";
+              init = Object.assign({}, init, { body: JSON.stringify(bodyObj) });
+            }
+          }
+        }
+      } catch (_) {}
+      return __origFetch.call(this, input, init);
+    };
+  }
+
+  function installHook(){
+    const orig = window.askBagong;
+    if (typeof orig !== "function" || orig.__bagongSnapWrapped) return;
+    const wrapped = async function(question){
+      const q = norm(question);
+      if (!q) return orig.apply(this, arguments);
+      if (/\b(bc|broadcast|kirim)\b.*\b(wa|whatsapp|grup|group|team)\b/i.test(q) || /^bc\s*wa\b/i.test(q)){
+        return orig.apply(this, arguments);
+      }
+      const t0 = performance.now();
+      if (/\b(refresh|sync|muat ulang)\b.*\b(snapshot|otak|dapot|data|json)\b/i.test(q)){
+        if (typeof setStatus === "function") setStatus("thinking", "Memuat snapshot JSON Malang...", "");
+        try {
+          await ensureSnapshots(true);
+          const ms = Math.round(performance.now() - t0);
+          const msg = "Snapshot Malang siap (" + ms + " ms):\n- Dapot: " + state.dapot.length + " site\n- Antena: " + state.antena.length + " baris\n- RANSYS: 2G=" + state.ransys["2G"].length + ", 4G=" + state.ransys["4G"].length + ", 5G=" + state.ransys["5G"].length;
+          uiFinish(q, msg, "Snapshot Malang sudah dimuat. " + state.dapot.length + " site siap.", ms + " ms");
+        } catch (e) {
+          uiFinish(q, "Gagal memuat snapshot JSON: " + e.message, "Maaf, snapshot JSON belum terbaca.", "Error");
+        }
+        return;
+      }
+      const isAnalytical = /\b(analisa|analisis|kenapa|mengapa|saran|rekomendasi|evaluasi|solusi|troubleshoot|banding|jelaskan|buatkan)\b/i.test(q);
+      const snMatch = q.match(/\b(?:sn|serial(?:\s*number)?)\s*[:#]?\s*([A-Za-z0-9\-_]{5,25})/i);
+      if (snMatch && !isAnalytical){
+        try { await ensureSnapshots(false); } catch (_) {}
+        const ms = Math.round(performance.now() - t0);
+        uiFinish(q, searchSn(snMatch[1]) + "\n(" + ms + " ms)", "Pencarian serial number selesai.", ms + " ms");
+        return;
+      }
+      let sid = extractSiteId(q);
+      const wantLookup = /\b(cek|data|info|detail|status|dapot|antena|antenna|azimuth|tilt|tinggi|band|sector|sektor|asset|aset|sn|serial|lokasi|koordinat|baterai|battery|bbt|genset|transport|pm)\b/i.test(q);
+      if (!sid && (wantLookup || isAnalytical)){
+        try { await ensureSnapshots(false); } catch (_) {}
+        const nmHits = findSitesByName(q);
+        if (nmHits.length === 1) sid = up(pickField(nmHits[0], ["SiteID", "Siteid", "site_id"]));
+        else if (nmHits.length > 1 && !isAnalytical){
+          const txt = nmHits.map(r => "- " + up(pickField(r, ["SiteID", "Siteid", "site_id"])) + " | " + (pickField(r, ["Site Name"]) || "-") + " (" + (pickField(r, ["Kecamatan"]) || "-") + ")").join("\n");
+          uiFinish(q, "Ditemukan " + nmHits.length + " site:\n" + txt, "Ada " + nmHits.length + " site cocok.", nmHits.length + " cocok");
+          return;
+        }
+      }
+      if (sid){
+        try { await ensureSnapshots(false); } catch (_) {}
+        const dRow = state.dapotMap.get(sid);
+        const aRows = state.antenaBySite.get(sid) || [];
+        const rBundle = state.ransysBySite.get(sid) || null;
+        const block = [formatDapot(sid, dRow), formatAsset(sid, aRows), formatRansys(sid, rBundle)].filter(Boolean).join("\n\n");
+        if (isAnalytical && block){
+          pendingCtx = block.slice(0, 3500);
+          return orig.apply(this, arguments);
+        }
+        const isBare = (q.replace(/[^A-Za-z0-9]/g, "").toUpperCase() === sid);
+        if (block && (isBare || wantLookup)){
+          const ms = Math.round(performance.now() - t0);
+          const nm = dRow ? (pickField(dRow, ["Site Name"]) || sid) : sid;
+          uiFinish(q, block + "\n(" + ms + " ms)", "Data " + sid + " " + nm + " siap di layar.", sid + " | " + ms + " ms");
+          return;
+        }
+      }
+      return orig.apply(this, arguments);
+    };
+    wrapped.__bagongSnapWrapped = true;
+    window.askBagong = wrapped;
+  }
+
+  window.BagongSnapshot = {
+    load: (force) => ensureSnapshots(!!force),
+    lookup: async (sid) => {
+      await ensureSnapshots(false);
+      const s = up(sid);
+      return { dapot: state.dapotMap.get(s) || null, antena: state.antenaBySite.get(s) || [], ransys: state.ransysBySite.get(s) || null };
+    },
+    stats: () => ({ dapot: state.dapot.length, antena: state.antena.length, r2g: state.ransys["2G"].length, r4g: state.ransys["4G"].length, r5g: state.ransys["5G"].length, loadedAt: state.loadedAt })
+  };
+
+  installHook();
+  window.addEventListener("DOMContentLoaded", installHook);
+  setTimeout(() => { installHook(); ensureSnapshots(false).catch(() => {}); }, 1500);
+})();
+</script>
 </body>
 </html>
