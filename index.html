@@ -644,5 +644,98 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   };
 })();
 </script>
+<script>
+(function(){
+  const INTERVAL_MS = 5 * 60 * 1000;
+  const PROXY_URL = "https://script.google.com/macros/s/AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah/exec?action=get_context";
+  let timerId = null, lastSig = "", enabled = true;
+  function pickTeamFromGlobal(){
+    const pages = (window.__BAGONG_CONTEXT__ && window.__BAGONG_CONTEXT__.pages) || window.bagongContextPages || null;
+    const raw = pages && (pages.team || pages.MONITORING);
+    return raw && (raw.data || raw) || null;
+  }
+  async function fetchTeamContext(){
+    try {
+      const r = await fetch(PROXY_URL, { cache: "no-store" });
+      const j = await r.json();
+      const raw = j && j.pages && (j.pages.team || j.pages.MONITORING);
+      return (raw && (raw.data || raw)) || pickTeamFromGlobal();
+    } catch (_) { return pickTeamFromGlobal(); }
+  }
+  function fmtList(arr, maxN){
+    if (!Array.isArray(arr) || !arr.length) return "";
+    return arr.slice(0, maxN || 5).map(x => typeof x === "string" ? x : (x.name || x.personil || x.nama || x.site || x.site_id || "")).filter(Boolean).join(", ");
+  }
+  function buildMonitoringReport(d){
+    if (!d || typeof d !== "object") return "Data monitoring tim belum tersedia.";
+    const total = d.total ?? 0, onsite = d.onsite ?? 0, otw = d.otw ?? 0, standby = d.standby ?? 0;
+    const down = d.total_down ?? 0, mains = d.total_mains ?? 0;
+    const otwNames = fmtList(d.otw_list, 5);
+    const onsiteNames = fmtList(d.onsite_list, 5);
+    let msg = `Laporan monitoring tim: total ${total}, onsite ${onsite}, OTW ${otw}, standby ${standby}, site down ${down}, mains fail ${mains}.`;
+    if (otwNames) msg += ` Yang OTW: ${otwNames}.`;
+    if (onsiteNames) msg += ` Yang onsite: ${onsiteNames}.`;
+    return msg;
+  }
+  function speakSafe(text){
+    const voiceToggle = document.querySelector("#voiceToggle, [data-voice-toggle], input[type='checkbox'][id*='voice']");
+    if (voiceToggle && ((voiceToggle.type === "checkbox" && !voiceToggle.checked) || /off/i.test(voiceToggle.textContent || ""))) return;
+    if (typeof window.speakBagong === "function") { try { window.speakBagong(text); return; } catch(_){} }
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "id-ID";
+      window.speechSynthesis.speak(u);
+    }
+  }
+  function appendLog(text){
+    const box = document.querySelector("#chatLog, #messages, .chat-log, .diag-log, pre");
+    if (box) {
+      const line = document.createElement("div");
+      line.textContent = `[Auto Report 5m ${new Date().toLocaleTimeString("id-ID")}] ${text}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+  async function bagongAutoReport5m_(force){
+    const syncBtn = Array.from(document.querySelectorAll("button")).find(b => /sync data/i.test(b.textContent || ""));
+    if (syncBtn) { try { syncBtn.click(); } catch(_){} }
+    const d = await fetchTeamContext();
+    const sig = JSON.stringify({ t: d && d.total, o: d && d.onsite, w: d && d.otw, s: d && d.standby, dn: d && d.total_down, mn: d && d.total_mains, otw: d && d.otw_list, on: d && d.onsite_list });
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+    const msg = buildMonitoringReport(d);
+    appendLog(msg);
+    speakSafe(msg);
+  }
+  function startTimer(){
+    stopTimer();
+    if (!enabled) return;
+    timerId = setInterval(() => { if (!document.hidden) bagongAutoReport5m_(false); }, INTERVAL_MS);
+  }
+  function stopTimer(){ if (timerId) { clearInterval(timerId); timerId = null; } }
+  function mountUI(){
+    if (document.getElementById("bagongAutoReportBar")) return;
+    const bar = document.createElement("div");
+    bar.id = "bagongAutoReportBar";
+    bar.style.cssText = "display:flex;gap:8px;align-items:center;margin:8px 0;font-size:12px;flex-wrap:wrap;";
+    const btnToggle = document.createElement("button");
+    btnToggle.type = "button";
+    btnToggle.textContent = "Auto Report 5m: ON";
+    btnToggle.onclick = () => { enabled = !enabled; btnToggle.textContent = `Auto Report 5m: ${enabled ? "ON" : "OFF"}`; enabled ? startTimer() : stopTimer(); };
+    const btnNow = document.createElement("button");
+    btnNow.type = "button";
+    btnNow.textContent = "Report Sekarang";
+    btnNow.onclick = () => bagongAutoReport5m_(true);
+    bar.append(btnToggle, btnNow);
+    const anchor = Array.from(document.querySelectorAll("button")).find(b => /sync data/i.test(b.textContent || ""));
+    if (anchor && anchor.parentElement) anchor.parentElement.insertAdjacentElement("afterend", bar);
+    else document.body.prepend(bar);
+  }
+  window.bagongAutoReport5m_ = bagongAutoReport5m_;
+  window.addEventListener("DOMContentLoaded", () => { mountUI(); startTimer(); });
+  if (document.readyState !== "loading") { mountUI(); startTimer(); }
+})();
+</script>
 </body>
 </html>
