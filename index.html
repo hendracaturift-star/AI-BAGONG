@@ -1046,10 +1046,9 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
 })();
 </script>
 
-<script id="bagong-snapshot-v4">
+<script id="bagong-snapshot-v5">
 (function(){
   "use strict";
-  const PROXY_HINT = "AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah";
   const SNAP_TTL = 6 * 60 * 60 * 1000;
   const BAD_PFX = /^(BTS|LTE|GSM|DCS|EMU|TDD|FDD|CRS|PRB|EAR|PCI|LAC|TAC|KPI|RET|PSU|MCB|NEO|HUB|USB|COM|MAC|CPU|RAM|ROM|PDF|CSV|PNG|JPG|API|URL|GAS|APP)\d/i;
   const KNOWN_PFX = /(?:^|[\s_:/\-])(MLG|BLR|BTU|TAG|TRG|KDR|LMJ|PSR|PRO|STB|JBR|BWI|BDO|SDA|SBY|MJK|JBG|NGJ|MAD|PON|PCT|TBN|LMG|BJN|GSK|PBL|KRS|KTB|NJK)[-\s_]?(\d{3,4})(?!\d)/i;
@@ -1066,11 +1065,11 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     ransys: { "2G": [], "4G": [], "5G": [] },
     ransysBySite: new Map()
   };
-  let pendingCtx = "";
-  let lastAskedQ = "";
+  let lastSiteId = "";
 
   function norm(s){ return String(s || "").trim(); }
   function up(s){ return norm(s).toUpperCase(); }
+  function escRe(s){ return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
   function toArray(v){ return Array.isArray(v) ? v : (v && Array.isArray(v.data) ? v.data : []); }
   function extractHeaders(rows){
     const set = new Set();
@@ -1088,7 +1087,6 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     }
     return "";
   }
-  function matchHeaders(headers, re){ return (headers || []).filter(h => re.test(String(h))); }
   function pushBySite(map, row){
     const sid = up(pickField(row, ["site_id", "SiteID", "SIte ID", "Siteid", "siteId"]));
     if (!sid) return;
@@ -1166,130 +1164,104 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     const m2 = t.match(GEN_SITE); if (m2 && !BAD_PFX.test(m2[1])) return m2[1].toUpperCase();
     return "";
   }
-  function detectIntent(q){
-    if (/\b(info\s*site|profil\s*site|semua\s*json|full\s*json)\b/i.test(q)) return "full_site";
-    if (/\b(rru|mrru|rr\d{3,4})\b/i.test(q)) return "rru";
-    if (/\b(type\s*antena|tipe\s*antena|model\s*antena|antena|antenna|asi|atr|aau|aimm|amb)\b/i.test(q)) return "antenna_type";
-    if (/\b(jumlah\s*batt\w*|jumlah\s*baterai|batt\w*|baterai|lithium|vrla|bbt)\b/i.test(q)) return "battery";
-    if (/\b(id\s*pelanggan|id\s*pln|pelanggan|kwh|meter)\b/i.test(q)) return "pln_id";
-    if (/\b(type\s*rack|tipe\s*rack|rack|rect\w*|rectifier|modul)\b/i.test(q)) return "power_rack";
-    return "";
+  function extractDeviceCode(q){
+    const m = String(q || "").match(/\b((?:MRRU|RRU|RR|AAU|ASI|ATR|AIMM|AMB|UB)\s*[A-Z0-9\-_]{2,15})\b/i);
+    return m ? m[1].replace(/\s+/g, "").toUpperCase() : "";
   }
-  function answerByHeader(intent, sid, q){
-    const dR = state.dapotMap.get(sid) || null;
+  function rowSummary(r){
+    return Object.entries(r || {}).filter(([_, v]) => norm(v) && norm(v) !== "-").slice(0, 10).map(([k, v]) => k + "=" + norm(v)).join(" | ");
+  }
+  function searchDeviceGlobal(code){
+    const rx = new RegExp(escRe(code), "i");
+    const pools = [
+      ["ASSET/ANTENA", state.antena],
+      ["BOARD", state.boards],
+      ["SUBRACK", state.subracks],
+      ["CABINET", state.cabinets],
+      ["DAPOT", state.dapot],
+      ["RANSYS 5G", state.ransys["5G"]],
+      ["RANSYS 4G", state.ransys["4G"]],
+      ["RANSYS 2G", state.ransys["2G"]]
+    ];
+    const hits = [];
+    const sites = new Set();
+    pools.forEach(([lbl, arr]) => {
+      (arr || []).forEach(r => {
+        if (rx.test(JSON.stringify(r))){
+          const sid = up(pickField(r, ["site_id", "SiteID", "SIte ID", "Siteid"]));
+          if (sid) sites.add(sid);
+          if (hits.length < 30) hits.push("• [" + lbl + (sid ? " " + sid : "") + "] " + rowSummary(r));
+        }
+      });
+    });
+    if (!hits.length){
+      const hdrInfo = "Header tersedia — antena: " + (state.headers.antena.join(", ") || "-") + " | board: " + (state.headers.board.join(", ") || "-") + " | dapot: " + (state.headers.dapot.slice(0, 12).join(", ") || "-");
+      return "Kode " + code + " tidak ditemukan di seluruh snapshot JSON Malang (" + state.dapot.length + " site, " + state.antena.length + " baris aset). " + hdrInfo;
+    }
+    return "Hasil " + code + " di " + sites.size + " site (" + Array.from(sites).slice(0, 20).join(", ") + "):\n" + hits.join("\n");
+  }
+  function summarizeAssetSite(sid){
     const aRows = state.antenaBySite.get(sid) || [];
     const bRows = state.boardsBySite.get(sid) || [];
     const sRows = state.subracksBySite.get(sid) || [];
     const cRows = state.cabinetsBySite.get(sid) || [];
-    const rB = state.ransysBySite.get(sid) || { "2G": [], "4G": [], "5G": [] };
-
-    if (intent === "rru"){
-      const rruHdrs = matchHeaders(state.headers.board.concat(state.headers.subrack, state.headers.antena), /(rru|mrru|radio.?unit|rr\d)/i);
-      const modHits = [];
-      bRows.concat(sRows).forEach(r => { const s = JSON.stringify(r); if (/\b(RR\d{3,4}|MRRU|RRU)\b/i.test(s)) modHits.push(r); });
-      if (modHits.length){
-        return "RRU/MRRU " + sid + " (header: " + (rruHdrs.join(", ") || "board/subrack") + "):\n" + modHits.map((r, i) => (i+1) + ". " + Object.entries(r).filter(([_,v])=>norm(v)).map(([k,v])=>k+"="+norm(v)).join(" | ")).join("\n");
-      }
-      const antTypes = Array.from(new Set(aRows.map(r => pickField(r, ["model", "Antenna Model", "antenna_type"])).filter(Boolean)));
-      const rsTypes = Array.from(new Set(["5G","4G","2G"].flatMap(t => (rB[t]||[]).map(r => pickField(r, ["antenna", "antenna_type"]))).filter(Boolean)));
-      const note = rruHdrs.length ? ("header terdeteksi: " + rruHdrs.join(", ")) : ("header RRU/MRRU tidak ada di JSON (header antena: " + state.headers.antena.join(", ") + ")");
-      return "Data RRU/MRRU (seperti RR5505) untuk " + sid + " tidak tersedia — " + note + ". Yang tercatat sebagai tipe antena/AAU: " + (Array.from(new Set(antTypes.concat(rsTypes))).join(", ") || "-") + ".";
-    }
-
-    if (intent === "antenna_type"){
-      const hdrs = matchHeaders(state.headers.antena, /(model|desc|antenna|vendor|sn)/i);
-      const aItems = aRows.map(r => ({
-        model: pickField(r, ["model", "Antenna Model", "desc"]),
-        sn: pickField(r, ["sn", "Serial Number"]),
-        vendor: pickField(r, ["vendor", "Vendor Name"])
-      })).filter(x => x.model || x.sn);
-      const rsItems = [];
-      ["5G","4G","2G"].forEach(tech => (rB[tech]||[]).forEach(r => {
-        const ant = pickField(r, ["antenna", "antenna_type"]);
-        if (ant) rsItems.push(tech + " " + pickField(r, ["band"]) + " az=" + pickField(r, ["azimuth"]) + ": " + ant);
-      }));
-      const uniqA = Array.from(new Map(aItems.map(x => [x.model + "|" + x.sn, x])).values());
-      return [
-        "Tipe Antena " + sid + " (header aset: " + (hdrs.join(", ") || "-") + "):",
-        "• Asset Antena (" + uniqA.length + " unik): " + (uniqA.map(x => x.model + (x.sn ? " [SN:" + x.sn + "]" : "")).join("; ") || "-"),
-        "• RANSYS: " + (Array.from(new Set(rsItems)).join(" | ") || "-")
-      ].join("\n");
-    }
-
-    if (intent === "battery"){
-      const h = matchHeaders(state.headers.dapot, /batt|baterai|lithium|vrla|bbt|belting/i);
-      const vals = h.map(k => k + "=" + norm(dR && dR[k])).filter(x => !x.endsWith("=") && !x.endsWith("=-"));
-      return "Baterai " + sid + " (header: " + (h.join(", ") || "-") + "):\n" + (vals.join(" | ") || "Tidak ada field baterai terisi.");
-    }
-
-    if (intent === "pln_id"){
-      const h = matchHeaders(state.headers.dapot, /pelanggan|pln|kwh|meter|daya/i);
-      const vals = h.map(k => k + "=" + norm(dR && dR[k])).filter(x => !x.endsWith("=") && !x.endsWith("=-"));
-      return "ID Pelanggan/PLN " + sid + " (header: " + (h.join(", ") || "-") + "):\n" + (vals.join(" | ") || "Tidak tercatat di dapot_malang.json.");
-    }
-
-    if (intent === "power_rack"){
-      const h = matchHeaders(state.headers.dapot, /rect|rack|modul|occupancy|load|genset/i);
-      const vals = h.map(k => k + "=" + norm(dR && dR[k])).filter(x => !x.endsWith("=") && !x.endsWith("=-"));
-      const cabTxt = cRows.map(r => Object.entries(r).filter(([_,v])=>norm(v)).map(([k,v])=>k+"="+norm(v)).join(" | ")).join("\n");
-      return "Rack/Rectifier " + sid + " (header: " + (h.join(", ") || "-") + "):\n" + (vals.join(" | ") || "-") + (cabTxt ? "\nCabinet:\n" + cabTxt : "");
-    }
-
-    if (intent === "full_site" && dR){
-      const nm = pickField(dR, ["Site Name", "eNodeb Name"]) || "-";
-      const loc = [pickField(dR, ["Desa"]), pickField(dR, ["Kecamatan"]), pickField(dR, ["Kabupaten"])].filter(Boolean).join(", ");
-      const antList = Array.from(new Set(aRows.map(r => pickField(r, ["model"])).filter(Boolean))).join(", ") || "-";
-      return "INFO SITE " + sid + " — " + nm + "\n• Lokasi: " + loc + "\n• Vendor/TO: " + pickField(dR, ["Vendor"]) + " | " + pickField(dR, ["TO"]) + "\n• Antena: " + antList + "\n• RANSYS: 5G=" + (rB["5G"]||[]).length + ", 4G=" + (rB["4G"]||[]).length + ", 2G=" + (rB["2G"]||[]).length;
-    }
-    return "";
+    const uniqAnt = Array.from(new Set(aRows.map(r => [pickField(r, ["model", "desc"]), pickField(r, ["vendor"])].filter(Boolean).join(" / ")).filter(Boolean)));
+    return [
+      "Data Asset " + sid + " (header antena: " + (state.headers.antena.join(", ") || "-") + "):",
+      "• Antena: " + aRows.length + " baris | Tipe unik: " + (uniqAnt.join("; ") || "-"),
+      "• Board/Subrack/Cabinet: " + bRows.length + "/" + sRows.length + "/" + cRows.length + " baris"
+    ].join("\n");
   }
-
   function uiFinish(userQ, botText, spokenText, diagVal){
     if (typeof appendMessage === "function"){ appendMessage("user", userQ); appendMessage("bot", botText); }
-    if (typeof setDiag === "function") setDiag("Snapshot v4", diagVal || "Header-First");
+    if (typeof setDiag === "function") setDiag("Snapshot v5", diagVal || "Global/Asset");
     if (typeof setStatus === "function") setStatus("", "Siap.", "");
     try { if (typeof isBusy !== "undefined") isBusy = false; } catch (_) {}
     try { if (typeof window.__bagongBusySince !== "undefined") window.__bagongBusySince = 0; } catch (_) {}
     const sp = (typeof speakServer === "function") ? speakServer : window.speakServer;
     if (spokenText && typeof sp === "function"){ try { Promise.resolve(sp(spokenText)).catch(() => {}); } catch (_) {} }
   }
-
   function installHook(){
     const orig = window.askBagong;
-    if (typeof orig !== "function" || orig.__bagongSnapV4) return;
+    if (typeof orig !== "function" || orig.__bagongSnapV5) return;
     const wrapped = async function(question){
       const q = norm(question);
-      lastAskedQ = q;
       if (!q) return orig.apply(this, arguments);
       if (/\b(bc|broadcast|kirim)\b.*\b(wa|whatsapp|grup|group|team)\b/i.test(q) || /^bc\s*wa\b/i.test(q)){
         return orig.apply(this, arguments);
       }
-      const sid = extractSiteId(q);
-      const intent = detectIntent(q);
-      if (sid && intent){
+      const sid = extractSiteId(q) || lastSiteId;
+      if (extractSiteId(q)) lastSiteId = extractSiteId(q);
+      const code = extractDeviceCode(q);
+      if (code && !/\b(analisa|analisis|kenapa|saran)\b/i.test(q)){
         const t0 = performance.now();
         try {
           await ensureSnapshots(false);
-          const ans = answerByHeader(intent, sid, q);
-          if (ans){
-            const ms = Math.round(performance.now() - t0);
-            uiFinish(q, ans + "\n(" + ms + " ms)", "Jawaban " + sid + " siap.", intent + " | " + ms + " ms");
-            return;
-          }
+          const ans = searchDeviceGlobal(code);
+          const ms = Math.round(performance.now() - t0);
+          uiFinish(q, ans + "\n(" + ms + " ms)", "Pencarian " + code + " selesai.", code + " | " + ms + " ms");
+          return;
+        } catch (_) {}
+      }
+      if (/\b(data\s*asset|cek\s*asset|cek\s*aset|file\s*asset|json\s*asset)\b/i.test(q) && sid){
+        const t0 = performance.now();
+        try {
+          await ensureSnapshots(false);
+          const ans = summarizeAssetSite(sid);
+          const ms = Math.round(performance.now() - t0);
+          uiFinish(q, ans + "\n(" + ms + " ms)", "Ringkasan aset " + sid + " siap.", sid + " | " + ms + " ms");
+          return;
         } catch (_) {}
       }
       return orig.apply(this, arguments);
     };
-    wrapped.__bagongSnapV4 = true;
+    wrapped.__bagongSnapV5 = true;
     window.askBagong = wrapped;
   }
-
   window.BagongSnapshot = Object.assign(window.BagongSnapshot || {}, {
     load: (force) => ensureSnapshots(!!force),
-    headers: () => state.headers,
-    askHeader: async (q) => { await ensureSnapshots(false); const s = extractSiteId(q); return answerByHeader(detectIntent(q), s, q); }
+    searchGlobal: async (code) => { await ensureSnapshots(false); return searchDeviceGlobal(code); }
   });
-
   installHook();
   window.addEventListener("DOMContentLoaded", installHook);
   setTimeout(() => { installHook(); ensureSnapshots(false).catch(() => {}); }, 1200);
