@@ -571,6 +571,7 @@
 
         let currentMode = null;
         let currentLoadedSheet = ''; 
+                        try { syncDapotToBagong_(false); } catch (_) {}
         let allRows = [];
         let filteredRows = [];
         let currentPage = 1;
@@ -793,6 +794,7 @@
                         filteredRows = allRows;
                         currentPage = 1;
                         currentLoadedSheet = activeConfig.cacheKey || `${targetSpreadsheetId}_${loadingLabel}`;
+                        try { syncDapotToBagong_(false); } catch (_) {}
 
                         if (applyFilterAfterLoad) {
                             filterData();
@@ -821,6 +823,7 @@
                         filteredRows = allRows;
                         currentPage = 1;
                         currentLoadedSheet = `${targetSpreadsheetId}_${targetSheetName}`;
+                        try { syncDapotToBagong_(false); } catch (_) {}
 
                         if (applyFilterAfterLoad) {
                             filterData();
@@ -869,7 +872,7 @@
         }
 
         function syncDapotToBagong_(force = false) {
-            if (!BAGONG_GAS_PROXY_URL || typeof activeConfig === "undefined" || !activeConfig) return;
+            if (!BAGONG_GAS_PROXY_URL || !getActiveConfig()) return;
             const rows = Array.isArray(allRows) ? allRows : [];
             if (rows.length === 0) return;
 
@@ -882,9 +885,9 @@
                 }
             } catch (_) {}
 
-            const tabTitle = String(activeConfig.title || activeConfig.sheetName || "DAPOT").trim();
+            const tabTitle = String(getActiveConfig().title || getActiveConfig().sheetName || "DAPOT").trim();
             const nowStr = new Date().toLocaleString("id-ID");
-            const colSiteId = Array.isArray(activeConfig.indices) ? activeConfig.indices[0] : -1;
+            const colSiteId = Array.isArray(getActiveConfig().indices) ? getActiveConfig().indices[0] : -1;
 
             const tabSummary = {
                 total_rows: rows.length,
@@ -893,32 +896,32 @@
 
             if (tabTitle === "Informasi Site") {
                 state.total_sites = rows.length;
-                state.by_kota = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "kota"), 10);
-                state.by_class = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "class"), 10);
-                state.by_fop = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "fop"), 12);
-                state.by_owner = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "site owner"), 12);
-                state.by_category = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "categori"), 10);
-                state.by_tower_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "tower type"), 10);
-                state.by_genset = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "genset"), 8);
-                state.by_shelter = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "shelter"), 8);
+                state.by_kota = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "kota"), 10);
+                state.by_class = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "class"), 10);
+                state.by_fop = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "fop"), 12);
+                state.by_owner = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "site owner"), 12);
+                state.by_category = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "categori"), 10);
+                state.by_tower_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "tower type"), 10);
+                state.by_genset = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "genset"), 8);
+                state.by_shelter = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "shelter"), 8);
                 if (colSiteId >= 0) {
                     state.sample_ids = rows.slice(0, 25).map(r => String((r && r[colSiteId]) || "").trim()).filter(Boolean);
                 }
             } else if (tabTitle === "Data Rectifier") {
-                tabSummary.by_kategori = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "kategori rectifier"), 10);
+                tabSummary.by_kategori = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "kategori rectifier"), 10);
             } else if (tabTitle === "Data Battery") {
-                tabSummary.battery_on_site = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "battery on site"), 10);
-                tabSummary.bblt_prio = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "bblt prio"), 8);
+                tabSummary.battery_on_site = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "battery on site"), 10);
+                tabSummary.bblt_prio = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "bblt prio"), 8);
             } else if (tabTitle === "Status Transport") {
-                tabSummary.by_media = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "media transmisi"), 10);
-                tabSummary.by_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "type transport"), 10);
+                tabSummary.by_media = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "media transmisi"), 10);
+                tabSummary.by_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "type transport"), 10);
             } else if (tabTitle === "ID Pelanggan") {
-                tabSummary.by_status_site = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "status site"), 8);
-                tabSummary.by_status_ipel = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "status ipel"), 8);
-                tabSummary.by_tower_owner = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "tower owner"), 10);
+                tabSummary.by_status_site = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "status site"), 8);
+                tabSummary.by_status_ipel = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "status ipel"), 8);
+                tabSummary.by_tower_owner = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "tower owner"), 10);
             } else if (tabTitle === "Overview RBS") {
-                tabSummary.by_vendor = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "vendor"), 8);
-                tabSummary.by_ne_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(activeConfig, "ne type"), 10);
+                tabSummary.by_vendor = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "vendor"), 8);
+                tabSummary.by_ne_type = _dapotCountBy_(rows, _dapotColIdxByHeader_(getActiveConfig(), "ne type"), 10);
             }
 
             state.tabs[tabTitle] = tabSummary;
