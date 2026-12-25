@@ -441,8 +441,254 @@
         speakBrowserFallback(text, mySeq);
       }
     }
+        let __bagongStandaloneWaBusy = false;
+    let __bagongBusySince = 0;
+
+    // Watchdog ringan: tangkap error JS ke panel diagnostik & cegah state macet di HP/browser
+    if (!window.__bagongWatchdogBound) {
+      window.__bagongWatchdogBound = true;
+      window.addEventListener("error", (ev) => {
+        try { if (typeof setDiag === "function") setDiag("JS Error", String((ev && ev.message) || "error").slice(0, 120)); } catch (_) {}
+      });
+      window.addEventListener("unhandledrejection", (ev) => {
+        try {
+          const r = ev && ev.reason;
+          const msg = (r && r.message) ? r.message : String(r || "promise rejected");
+          if (typeof setDiag === "function") setDiag("Async Err", msg.slice(0, 120));
+        } catch (_) {}
+      });
+      setInterval(() => {
+        try {
+          if (typeof isBusy !== "undefined" && isBusy && __bagongBusySince > 0 && (Date.now() - __bagongBusySince > 55000)) {
+            isBusy = false;
+            __bagongStandaloneWaBusy = false;
+            __bagongBusySince = 0;
+            if (typeof setStatus === "function") setStatus("", "Siap (watchdog reset).", "");
+            if (typeof setDiag === "function") setDiag("Watchdog", "Reset state macet >55d");
+            if (typeof resumeIfStandby === "function") resumeIfStandby();
+          }
+        } catch (_) {}
+      }, 10000);
+    }
+
+        async function __bagongFetchTimeout_(url, options, ms) {
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), ms || 15000);
+      try { return await fetch(url, Object.assign({}, options || {}, { signal: ac.signal })); } finally { clearTimeout(t); }
+    }
+    function __bagongParseCsv_(csvText) {
+      const rows = []; let row = []; let cell = ""; let inQuotes = false;
+      for (let i = 0; i < csvText.length; i++) {
+        const ch = csvText[i]; const next = csvText[i + 1];
+        if (inQuotes) {
+          if (ch === "\"" && next === "\"") { cell += "\""; i++; }
+          else if (ch === "\"") { inQuotes = false; }
+          else { cell += ch; }
+        } else {
+          if (ch === "\"") { inQuotes = true; }
+          else if (ch === ",") { row.push(cell); cell = ""; }
+          else if (ch === "\r" && next === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; i++; }
+          else if (ch === "\n" || ch === "\r") { row.push(cell); rows.push(row); row = []; cell = ""; }
+          else { cell += ch; }
+        }
+      }
+      if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
+      return rows;
+    }
+    function __bagongFmtWaNum_(raw) {
+      if (!raw) return "";
+      let num = String(raw).replace(/\D/g, "");
+      if (num.startsWith("0")) num = "62" + num.slice(1);
+      else if (num.startsWith("8")) num = "62" + num;
+      return num.length >= 10 ? num : "";
+    }
+    function __bagongEscRe_(s) { return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+    async function __bagongFetchSheetCsv_(sheetId, sheetName) {
+      const sp = sheetName ? "&sheet=" + encodeURIComponent(sheetName) : "";
+      const csvUrl = "https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:csv&headers=0" + sp + "&_t=" + Date.now();
+      const gvizUrl = "https://docs.google.com/spreadsheets/d/" + sheetId + "/gviz/tq?tqx=out:json&headers=0" + sp + "&_t=" + Date.now();
+      try {
+        const res = await __bagongFetchTimeout_(csvUrl, { cache: "no-store" }, 10000);
+        if (res.ok) { const text = await res.text(); if (text && !text.trim().startsWith("<!DOCTYPE")) { const rows = __bagongParseCsv_(text); if (rows.length >= 1) return rows; } }
+      } catch (_) {}
+      try {
+        const res = await __bagongFetchTimeout_(gvizUrl, { cache: "no-store" }, 10000);
+        if (!res.ok) return [];
+        const text = await res.text();
+        const m = text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?/);
+        if (!m) return [];
+        const parsed = JSON.parse(m[1]); const table = parsed && parsed.table;
+        if (!table || !Array.isArray(table.rows)) return [];
+        return table.rows.map(r => (r.c || []).map(c => (!c ? "" : (c.f != null && String(c.f).trim() !== "" ? String(c.f) : (c.v != null ? String(c.v) : "")))));
+      } catch (_) { return []; }
+    }
+    async function runDirectStandaloneBcWa_() {
+      const PROXY_URL = (typeof GAS_PROXY_URL === "string" && GAS_PROXY_URL) ? GAS_PROXY_URL : "https://script.google.com/macros/s/AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah/exec";
+      const BC_URL = "https://script.google.com/macros/s/AKfycbxxd9_-IXY_ayU_OqMQDlRBUDjE6N_geSFXOimK45ht89qnsLdSN7b_VLMeihMJFAPoMA/exec";
+      const BC_SHEET_ID = "1Z5kRxt9GxYPxU-Us6gc2Nn1TcBAJctdQ8kNjU-bmy6E";
+      const [ctxRes, bcRows, tgRows] = await Promise.all([
+        __bagongFetchTimeout_(PROXY_URL + "?action=get_context&_t=" + Date.now(), { cache: "no-store", redirect: "follow" }, 12000).then(r => r.json()).catch(() => ({})),
+        __bagongFetchSheetCsv_(BC_SHEET_ID, "BC"),
+        __bagongFetchSheetCsv_(BC_SHEET_ID, "ID Telegram")
+      ]);
+      const pages = (ctxRes && ctxRes.pages) || {};
+      const team = (pages.team && (pages.team.data || pages.team)) || {};
+      const kpi = (pages.kpi && (pages.kpi.data || pages.kpi)) || {};
+      const tren = (pages.tren_incident && (pages.tren_incident.data || pages.tren_incident)) || {};
+      const totalDown = Number(team.total_down ?? kpi.site_down ?? kpi.siteDown ?? tren.down_count ?? 0) || 0;
+      const totalMains = Number(team.total_mains ?? kpi.mains_fail ?? kpi.mainsFail ?? tren.mains_fail_count ?? 0) || 0;
+      const totalCell = Number(kpi.cell_down ?? kpi.cellDown ?? tren.cell_down ?? tren.cellDown ?? 0) || 0;
+      const totalGenset = Number(kpi.genset ?? tren.genset ?? 0) || 0;
+      const totalTeam = Number(team.total ?? 0) || 0;
+      const onsite = Number(team.onsite ?? 0) || 0;
+      const otw = Number(team.otw ?? 0) || 0;
+      const telkomTeam = Number(team.telkom ?? 0) || 0;
+      const idle = Number(team.standby ?? team.idle ?? 0) || 0;
+      let dCount = 0, pCount = 0, gCount = 0, sCount = 0, bCount = 0;
+      const activeSites = Array.isArray(team.active_sites) ? team.active_sites : [];
+      activeSites.forEach(s => {
+        if (!s || String(s.status_alarm || "").toUpperCase() !== "DOWN") return;
+        const cls = String(s.class || s.siteClass || "");
+        if (/diamond/i.test(cls)) dCount++; else if (/platinum/i.test(cls)) pCount++; else if (/gold/i.test(cls)) gCount++; else if (/silver/i.test(cls)) sCount++; else bCount++;
+      });
+      const now = new Date(); const tz = "Asia/Jakarta";
+      const wd = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: tz }).format(now);
+      const dd = new Intl.DateTimeFormat("en-GB", { day: "2-digit", timeZone: tz }).format(now);
+      const mm = new Intl.DateTimeFormat("en-GB", { month: "short", timeZone: tz }).format(now);
+      const yy = new Intl.DateTimeFormat("en-GB", { year: "numeric", timeZone: tz }).format(now);
+      const tm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: tz }).format(now);
+      const headerLines = [
+        "*UPDATE MASSIVE INCIDENT - NOP MALANG MBOIS*",
+        "\uD83D\uDD52 " + wd + ", " + dd + " " + mm + " " + yy + " | " + tm + " WIB",
+        "\uD83D\uDCCD Area: *All Kabupaten*",
+        "",
+        "*SUMMARY:*",
+        "\u2022 Site Down : *" + totalDown + "* (D:" + dCount + " | P:" + pCount + " | G:" + gCount + " | S:" + sCount + " | B:" + bCount + ")",
+        "\u2022 Mains Fail : *" + totalMains + "* | Cell Down : *" + totalCell + "* | Genset : *" + totalGenset + "*",
+        "\u2022 Team : *" + totalTeam + "* (Onsite: *" + onsite + "* | OTW: *" + otw + "* | Telkom: *" + telkomTeam + "* | Idle: *" + idle + "*)"
+      ];
+      const mentionPairs = [];
+      if (Array.isArray(tgRows) && tgRows.length >= 2) {
+        tgRows.slice(1).forEach(row => {
+          const nama = row && row[0] ? String(row[0]).trim() : "";
+          const waNum = row ? __bagongFmtWaNum_(row[2]) : "";
+          if (nama && waNum) mentionPairs.push([nama, waNum]);
+        });
+        mentionPairs.sort((a, b) => b[0].length - a[0].length);
+      }
+      let bcLines = []; let sourceInfo = "GAS Proxy";
+      if (Array.isArray(bcRows) && bcRows.length >= 3) {
+        bcLines = bcRows.slice(2).map(r => String((r && r[0]) || "").trim());
+        while (bcLines.length && !bcLines[0]) bcLines.shift();
+        while (bcLines.length && !bcLines[bcLines.length - 1]) bcLines.pop();
+        if (bcLines.length) {
+          let bodyText = bcLines.join("\n").replace(/\n{3,}/g, "\n\n");
+          mentionPairs.forEach(([nama, waNum]) => {
+            const re = new RegExp("@" + __bagongEscRe_(nama) + "(?![\\w])", "gi");
+            bodyText = bodyText.replace(re, "@" + waNum);
+          });
+          bcLines = [bodyText]; sourceInfo = "GAS Proxy & Sheet BC (A3:A) Mandiri";
+        }
+      }
+      if (!bcLines.length) {
+        const fmtArr = (arr) => Array.isArray(arr) ? arr.slice(0, 12).map(x => typeof x === "string" ? x : (x.nama || x.name || x.personil || x.site_id || x.site || "")).filter(Boolean).join(", ") : "";
+        const extra = [];
+        if (fmtArr(team.onsite_list)) extra.push("Onsite: " + fmtArr(team.onsite_list));
+        if (fmtArr(team.otw_list)) extra.push("OTW: " + fmtArr(team.otw_list));
+        if (activeSites.length) extra.push("Active Sites: " + activeSites.slice(0, 10).map(s => [s.site_id, s.status_alarm, s.durasi].filter(Boolean).join(" ")).join(" | "));
+        if (extra.length) bcLines = extra;
+      }
+      const msg = bcLines.length ? (headerLines.join("\n") + "\n\n" + bcLines.join("\n")) : headerLines.join("\n");
+      let data = null; let lastErr = "";
+      try {
+        const rPost = await __bagongFetchTimeout_(BC_URL, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: "bc_wa", message: msg }) }, 20000);
+        data = JSON.parse(await rPost.text());
+      } catch (e1) { lastErr = e1 && e1.message ? e1.message : String(e1); }
+      if (!data) {
+        try {
+          const getUrl = BC_URL + "?action=bc_wa&message=" + encodeURIComponent(msg) + "&_t=" + Date.now();
+          const rGet = await __bagongFetchTimeout_(getUrl, { method: "GET", cache: "no-store", redirect: "follow" }, 20000);
+          data = JSON.parse(await rGet.text());
+        } catch (e2) { lastErr = (e2 && e2.message ? e2.message : String(e2)) || lastErr; }
+      }
+      if (data && data.ok) return { ok: true, message: String(data.message || "BC berhasil terkirim ke Group WA!"), sourceInfo };
+      return { ok: false, message: (data && data.message) ? String(data.message) : (lastErr || "Cek deployment Web App GAS") };
+    }
+    async function executeStandaloneBcWa_(q) {
+      if (__bagongStandaloneWaBusy) { appendMessage("bot", "Broadcast WA sedang diproses, tunggu sebentar ya."); return; }
+      __bagongStandaloneWaBusy = true; __bagongBusySince = Date.now();
+      clearInterimTimer(); clearAwakeTimer(); lastInterim = ""; followupUntil = 0; oneShotMode = false;
+      isBusy = true; stopAudio(); stopRecognition(); appendMessage("user", q);
+      setStatus("thinking", "Menyiapkan & mengirim Broadcast WA...", ""); setDiag("BC WA", "Cek tab dashboard...");
+      const ts = Date.now(); const cmdPayload = { ts, cmd: "bc_wa", source: "standalone", query: q };
+      let ackSeen = false; let doneSeen = false;
+      const finishWith = async (botText, spokenText, diagLabel, diagVal, statusMode) => {
+        appendMessage("bot", botText); setDiag(diagLabel, diagVal);
+        setStatus(statusMode || "", statusMode === "error" ? diagVal : "Siap.", "");
+        isBusy = false; __bagongBusySince = 0; __bagongStandaloneWaBusy = false;
+        try { await speakServer(spokenText); } catch (_) { try { resumeIfStandby(); } catch (__) {} }
+      };
+      const handleAck = (ack) => {
+        if (!ack || ack.ts !== ts) return;
+        if (ack.status === "claimed") {
+          ackSeen = true; setStatus("thinking", "Dashboard (" + (ack.page || "Bagong") + ") sedang mengirim BC WA...", ""); setDiag("BC WA", "Diterima oleh " + (ack.page || "dashboard"));
+        } else if (ack.status === "done" && !doneSeen) {
+          doneSeen = true; cleanup();
+          if (ack.ok) {
+            const info = String(ack.message || "BC berhasil terkirim ke Group WA!").replace(/^[\u2705\s]+/, "").trim();
+            finishWith("\u2705 " + info + (ack.sourceInfo ? "\n(Sumber: " + ack.sourceInfo + ")" : ""), "Siap! Broadcast monitoring sudah terkirim ke grup WhatsApp.", "BC WA", "Terkirim via " + (ack.page || "dashboard"), "");
+          } else {
+            const errMsg = String(ack.message || "Cek deployment Web App GAS.");
+            finishWith("\u274C Gagal mengirim Broadcast WA: " + errMsg, "Maaf, gagal mengirim broadcast WhatsApp. Silakan cek pesan error di layar.", "BC WA Error", errMsg.slice(0, 120), "error");
+          }
+        }
+      };
+      const onAckStorage = (ev) => { if (ev.key !== "BAGONG_BC_WA_ACK" || !ev.newValue) return; try { handleAck(JSON.parse(ev.newValue)); } catch (_) {} };
+      const onAckMsg = (ev) => { const d = ev && ev.data; if (d && d.type === "BAGONG_BC_WA_ACK" && d.ack) handleAck(d.ack); };
+      let claimTimer = null; let doneTimer = null;
+      const cleanup = () => { window.removeEventListener("storage", onAckStorage); window.removeEventListener("message", onAckMsg); if (claimTimer) clearTimeout(claimTimer); if (doneTimer) clearTimeout(doneTimer); };
+      window.addEventListener("storage", onAckStorage); window.addEventListener("message", onAckMsg);
+      try { localStorage.setItem("BAGONG_BC_WA_AUTO", JSON.stringify(cmdPayload)); } catch (_) {}
+      try { if (window.opener && !window.opener.closed) window.opener.postMessage({ type: "BAGONG_BC_WA_AUTO", payload: cmdPayload }, "*"); } catch (_) {}
+      claimTimer = setTimeout(async () => {
+        if (ackSeen || doneSeen) return;
+        doneSeen = true; cleanup();
+        setStatus("thinking", "Mengirim Broadcast WA secara mandiri...", ""); setDiag("BC WA", "Mode mandiri (GAS + Sheet BC)");
+        try {
+          const res = await runDirectStandaloneBcWa_();
+          if (res && res.ok) {
+            const info = String(res.message || "BC berhasil terkirim ke Group WA!").replace(/^[\u2705\s]+/, "").trim();
+            finishWith("\u2705 " + info + (res.sourceInfo ? "\n(Sumber: " + res.sourceInfo + ")" : ""), "Siap! Broadcast monitoring sudah terkirim ke grup WhatsApp.", "BC WA", "Terkirim mandiri", "");
+          } else {
+            const errMsg = String((res && res.message) || "Cek deployment Web App GAS.");
+            finishWith("\u274C Gagal mengirim Broadcast WA: " + errMsg, "Maaf, gagal mengirim broadcast WhatsApp. Silakan cek pesan error di layar.", "BC WA Error", errMsg.slice(0, 120), "error");
+          }
+        } catch (err) {
+          const errMsg = (err && err.message) ? err.message : String(err);
+          finishWith("\u274C Gagal memproses Broadcast WA mandiri: " + errMsg, "Maaf, gagal memproses broadcast WhatsApp.", "BC WA Error", errMsg.slice(0, 120), "error");
+        }
+      }, 1800);
+      doneTimer = setTimeout(() => {
+        if (ackSeen && !doneSeen) {
+          doneSeen = true; cleanup();
+          finishWith("\u23F3 Perintah BC WA sudah diterima dashboard, tetapi balasan konfirmasi melebihi 25 detik. Silakan cek grup WhatsApp atau modal dashboard.", "Perintah broadcast sudah diterima dashboard. Silakan cek status di grup WhatsApp.", "BC WA", "Timeout tunggu ACK", "");
+        }
+      }, 25000);
+    }
+    window.executeStandaloneBcWa_ = executeStandaloneBcWa_;
+
     async function askBagong(question) {
       const q = String(question || "").trim(); if (!q || isBusy) return;
+      __bagongBusySince = Date.now();
+      const __isDraftOrQ = /\b(draft|draf|template|contoh|konsep|kenapa|mengapa|error|gagal|belum|tidak|gak|ga|bukan|cara|bagaimana|apa\s+itu)\b/i.test(q);
+      const __isBcWaCmd = /\b(bc|broadcast)\s+(?:ke\s+|grup\s+|group\s+){0,3}(wa|whatsapp)\b/i.test(q)
+        || /\b(wa|whatsapp)\s+(bc|broadcast)\b/i.test(q)
+        || /\b(kirim(kan)?|send|share|lempar)\b(?:[\s,]+(?:laporan|update|info|monitoring|status|bc|broadcast|tim|team|sekarang|dong|ya|aja|langsung|ke|grup|group)){0,6}[\s,]+(wa|whatsapp)\b/i.test(q)
+        || /\b(kirim(kan)?)\s+(wa|whatsapp)\s+(team|tim|grup|group|laporan|update|monitoring)\b/i.test(q);
+      if (!__isDraftOrQ && __isBcWaCmd) {
+        await executeStandaloneBcWa_(q);
+        return;
+      }
       clearInterimTimer(); clearAwakeTimer(); lastInterim = ""; followupUntil = 0; oneShotMode = false;
       isBusy = true; stopAudio(); stopRecognition(); appendMessage("user", q);
       setStatus("thinking", "Bagong sedang berpikir...", ""); setDiag("Kirim", q);
@@ -703,27 +949,31 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       box.prepend(line);
     }
   }
-  function speakNow(text){
+    function speakNow(text, force){
     const voiceBtn = Array.from(document.querySelectorAll("button")).find(b => /suara:\s*off/i.test(b.textContent || ""));
     if (voiceBtn) return;
-    let spoke = false;
+    if (!force && ((typeof isBusy !== "undefined" && isBusy) || (typeof isSpeaking !== "undefined" && isSpeaking))) return;
+    const msg = String(text || "").trim();
+    if (!msg) return;
+    if (force && typeof unlockAudio === "function") { try { unlockAudio(); } catch (_) {} }
+    const srvFn = (typeof speakServer === "function") ? speakServer : window.speakServer;
+    if (typeof srvFn === "function") {
+      try {
+        Promise.resolve(srvFn(msg)).catch(() => { showOutput("TTS Charon gagal, cek koneksi.", true); });
+        return;
+      } catch (e) { showOutput("TTS Charon gagal: " + e.message, true); }
+    }
     if ("speechSynthesis" in window) {
       try {
         const voices = window.speechSynthesis.getVoices() || [];
         const idVoice = voices.find(v => /id(-|_)?ID/i.test(v.lang));
         window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
+        const u = new SpeechSynthesisUtterance(msg);
         u.lang = "id-ID";
         if (idVoice) u.voice = idVoice;
         u.rate = 1.0;
-        u.onerror = () => { const t = Array.from(document.querySelectorAll("button")).find(b => /tes suara/i.test(b.textContent || "")); if (t) t.click(); };
-        setTimeout(() => { try { window.speechSynthesis.speak(u); } catch(_){} }, 80);
-        spoke = true;
+        setTimeout(() => { try { window.speechSynthesis.speak(u); } catch (_) {} }, 80);
       } catch (e) { showOutput("TTS lokal gagal: " + e.message, true); }
-    }
-    if (!spoke) {
-      const t = Array.from(document.querySelectorAll("button")).find(b => /tes suara/i.test(b.textContent || ""));
-      if (t) t.click();
     }
   }
   function _unused_speakNow(text){
@@ -750,12 +1000,16 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       lastSig = sig;
       const speech = buildSpeech(pages);
       showOutput(speech, false);
-      speakNow(speech);
+      speakNow(speech, !!force);
     } catch (e) {
       showOutput("Gagal report: " + e.message, true);
     }
   }
-  async function sendWaBroadcast(){
+    async function sendWaBroadcast(){
+    if (typeof window.executeStandaloneBcWa_ === "function") {
+      await window.executeStandaloneBcWa_("BC WA");
+      return;
+    }
     const pages = await fetchContext().catch(() => ({}));
     const text = buildWaBroadcast(pages) || lastReportText;
     try { await navigator.clipboard.writeText(text); } catch (_) {}
@@ -791,74 +1045,6 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   if (document.readyState !== "loading") { mountUI(); startTimer(); }
 })();
 </script>
-<script>
-(function(){
-  const RE_BC_WA = /\b(bc|broadcast|kirim(\s+laporan)?)\b.*\b(wa|whatsapp)\b|\b(wa|whatsapp)\b.*\b(bc|broadcast)\b/i;
-  async function triggerBagongWaFromIntent(rawText){
-    const q = String(rawText || "").trim();
-    if (!RE_BC_WA.test(q)) return false;
-    let payloadText = "";
-    if (typeof window.bagongAutoReport5m_ === "function") {
-      try { await window.bagongAutoReport5m_(true); } catch (_) {}
-    }
-    try {
-      const r = await fetch("https://script.google.com/macros/s/AKfycbxQ9o1Zu-owAXoBePTelmxjl8Wq4JkTVuDxf1gOhLzTanetO9cFX_R3U9LqJXISDlah/exec?action=get_context", { cache: "no-store" });
-      const j = await r.json();
-      const pages = (j && j.pages) || {};
-      const d = (pages.team && (pages.team.data || pages.team)) || {};
-      const tr = (pages.tren_incident && (pages.tren_incident.data || pages.tren_incident)) || {};
-      const fmt = (arr) => Array.isArray(arr) ? arr.slice(0, 8).map(x => typeof x === "string" ? x : (x.name || x.personil || x.nama || x.site || x.site_id || "")).filter(Boolean).join(", ") : "";
-      payloadText = [
-        "*BC MONITORING TIM — BAGONG AI*",
-        `Waktu: ${new Date().toLocaleString("id-ID")}`,
-        `Total Tim: ${d.total ?? 0} | Onsite: ${d.onsite ?? 0} | OTW: ${d.otw ?? 0} | Standby: ${d.standby ?? 0}`,
-        `Site Down: ${d.total_down ?? tr.down_count ?? 0} | Mains Fail: ${d.total_mains ?? tr.mains_fail_count ?? 0}`,
-        fmt(d.onsite_list) ? `Onsite: ${fmt(d.onsite_list)}` : "",
-        fmt(d.otw_list) ? `OTW: ${fmt(d.otw_list)}` : "",
-        fmt(tr.top_down) ? `Top Down: ${fmt(tr.top_down)}` : ""
-      ].filter(Boolean).join("\n");
-    } catch (_) {}
-    if (typeof window.bagongDashboardBcWa === "function") {
-      try { window.bagongDashboardBcWa(payloadText); return true; } catch (_) {}
-    }
-    try { localStorage.setItem("BAGONG_BC_WA_CMD", JSON.stringify({ ts: Date.now(), text: payloadText })); } catch (_) {} if (window.opener && !window.opener.closed) {
-      try { window.opener.postMessage({ type: "BAGONG_BC_WA", text: payloadText }, "*"); } catch (_) {}
-    }
-    if (payloadText) {
-      try { await navigator.clipboard.writeText(payloadText); } catch (_) {}
-      window.open("https://wa.me/?text=" + encodeURIComponent(payloadText), "_blank", "noopener");
-    }
-    const st = document.getElementById("statusText");
-    if (st) st.textContent = "Perintah BC WA diproses (teks disalin & WA dibuka).";
-    return true;
-  }
-  window.bagongTryWaIntent_ = triggerBagongWaFromIntent;
-  document.addEventListener("click", (ev) => {
-    const btn = ev.target && ev.target.closest("button");
-    if (!btn) return;
-    if (/^kirim$/i.test((btn.textContent || "").trim())) {
-      const inp = document.querySelector("input[type='text'], textarea, #msgInput, #chatInput");
-      const val = inp && inp.value;
-      if (val && RE_BC_WA.test(val)) {
-        setTimeout(() => { triggerBagongWaFromIntent(val); }, 50);
-      }
-    }
-  }, true);
-  const origSpeak = window.speechSynthesis && window.speechSynthesis.speak;
-  if (origSpeak && !window.__bagongWaVoiceHooked) {
-    window.__bagongWaVoiceHooked = true;
-    const lt = document.getElementById("liveTranscript");
-    if (lt) {
-      new MutationObserver(() => {
-        const t = (lt.textContent || "").trim();
-        if (RE_BC_WA.test(t) && t !== window.__lastWaVoiceCmd) {
-          window.__lastWaVoiceCmd = t;
-          triggerBagongWaFromIntent(t);
-        }
-      }).observe(lt, { childList: true, characterData: true, subtree: true });
-    }
-  }
-})();
-</script>
+
 </body>
 </html>
