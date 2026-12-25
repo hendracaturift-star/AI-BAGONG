@@ -392,7 +392,10 @@
     }
     function resumeIfStandby() {
       if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
-      if (standbyOn && !fatalMicError && !isBusy && !isSpeaking) restartTimer = setTimeout(() => startRecognition(false), 350);
+      if (standbyOn && !fatalMicError && !isBusy && !isSpeaking) {
+  const delay = lastMicErr === "aborted" ? Math.min(4000, 900 * Math.max(1, abortStreak)) : 450;
+  restartTimer = setTimeout(() => { lastMicErr = ""; startRecognition(false); }, delay);
+}
       else if (!isBusy && !isSpeaking) setStatus("", 'Siap — klik <strong>Standby "Hai Bagong"</strong> atau <strong>Bicara Sekali</strong>.', "");
     }
     function cleanForSpeech(text) {
@@ -511,7 +514,15 @@
         if (interimText && !isBusy && !isSpeaking) { liveTranscript.textContent = "Terdengar: " + interimText; if (interimText !== lastInterim) { lastInterim = interimText; scheduleInterimSubmit(interimText); } }
       };
       recognition.onerror = (ev) => {
-        const code = ev && ev.error ? ev.error : "unknown"; setDiag("Mic event", code);
+        const code = ev && ev.error ? ev.error : "unknown";
+lastMicErr = code;
+if (code === "aborted") abortStreak++; else abortStreak = 0;
+setDiag("Mic event", code + " (streak=" + abortStreak + ")");
+if (abortStreak >= 3) {
+  standbyOn = false; oneShotMode = false; clearAwakeTimer(); syncStandbyUI();
+  setStatus("error", "Mic terputus berulang (aborted). Tutup tab mic lain lalu klik Standby lagi.");
+  return;
+}
         if (code === "not-allowed" || code === "service-not-allowed" || code === "audio-capture") {
           fatalMicError = true; standbyOn = false; oneShotMode = false; clearAwakeTimer(); syncStandbyUI();
           setStatus("error", "Izin/perangkat mikrofon bermasalah (" + code + ").");
@@ -521,7 +532,10 @@
         recRunning = false; const leftover = lastInterim.trim(); clearInterimTimer(); lastInterim = "";
         if (oneShotMode) { if (leftover && !isBusy && !isSpeaking) { handleTranscript(leftover, true); return; } oneShotMode = false; clearAwakeTimer(); resumeIfStandby(); return; }
         if (leftover && Date.now() < followupUntil && !isBusy && !isSpeaking) { handleTranscript(leftover, true); return; }
-        if (standbyOn && !fatalMicError && !isBusy && !isSpeaking) restartTimer = setTimeout(() => startRecognition(false), 350);
+        if (standbyOn && !fatalMicError && !isBusy && !isSpeaking) {
+  const delay = lastMicErr === "aborted" ? Math.min(4000, 900 * Math.max(1, abortStreak)) : 450;
+  restartTimer = setTimeout(() => { lastMicErr = ""; startRecognition(false); }, delay);
+}
       };
       try { recognition.start(); } catch (err) { recRunning = false; setStatus("error", "Gagal menyalakan mic: " + escapeHtml(err.message)); }
     }
