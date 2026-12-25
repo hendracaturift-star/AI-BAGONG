@@ -6651,7 +6651,7 @@ async function executeBagongBcWaDirect_(q) {
       const info = data.message || "Broadcast berhasil terkirim ke Group WA!";
       const ta = document.getElementById("waBroadcastText");
       if (ta) ta.value = msg;
-      appendAiMessage("bot", `✅ ${info}\n(Sumber: ${result.source || "Sheet BC"})`);
+      appendAiMessage("bot", `✅ ${String(info || "").replace(/^[✅\s]+/, "").trim()}\n(Sumber: ${result.source || "Sheet BC"})`);
       speakAiText("Siap! Broadcast monitoring sudah terkirim ke grup WhatsApp.");
     } else {
       const errMsg = (data && data.message) ? data.message : (lastErr || "Cek deployment Web App GAS");
