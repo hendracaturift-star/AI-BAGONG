@@ -242,7 +242,7 @@
     function setDiag(tag, info) { diagLine.textContent = "Diagnostik [" + nowClock() + "] " + tag + ": " + String(info || "").slice(0, 120); }
     function setStatus(mode, htmlMsg, transcript) {
       statusDot.className = "dot " + (mode || "");
-      statusText.innerHTML = htmlMsg;
+      if (htmlMsg !== undefined && htmlMsg !== null) statusText.innerHTML = htmlMsg;
       if (transcript !== undefined) liveTranscript.textContent = transcript;
     }
     function clearInterimTimer() { if (interimTimer) { clearTimeout(interimTimer); interimTimer = null; } }
