@@ -1279,6 +1279,36 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
     }
     return "Hasil " + code + " (" + hits.length + " cuplikan, " + sites.size + " site: " + Array.from(sites).slice(0, 20).join(", ") + "):\n" + hits.join("\n");
   }
+  function querySiteRruBoard(sid){
+    const rows = (state.boardsBySite.get(sid) || []).filter(r => {
+      const s = JSON.stringify(r);
+      return /\b(RRU\w*|MRRU|RR\d{3,4})\b/i.test(s) || /rru|mrru/i.test(String(r._mfg_type || r["Board Name"] || ""));
+    });
+    if (!rows.length) return "";
+    const uniq = [];
+    const seen = new Set();
+    rows.forEach(r => {
+      const neId = pickField(r, ["NEName", "NE Name", "NE ID", "ne_name"]);
+      const bName = pickField(r, ["Board Name", "board_name"]);
+      const subrack = pickField(r, ["Subrack No.", "Subrack No", "subrack"]);
+      const mfgType = pickField(r, ["_mfg_type"]) || (pickField(r, ["Manufacturer Data"]).split(",")[1] || "").trim();
+      const mfgPart = pickField(r, ["_mfg_part"]) || (pickField(r, ["Manufacturer Data"]).split(",")[2] || "").trim();
+      const mfgDesc = pickField(r, ["_mfg_desc"]) || (pickField(r, ["Manufacturer Data"]).split(",")[3] || "").trim();
+      const key = [neId, bName, subrack, mfgType, mfgPart].join("|");
+      if (seen.has(key)) return;
+      seen.add(key);
+      const parts = [
+        neId && ("NEName=" + neId),
+        bName && ("Board=" + bName),
+        subrack && ("Subrack=" + subrack),
+        mfgType && ("Type=" + mfgType),
+        mfgPart && ("Part=" + mfgPart),
+        mfgDesc && ("Desc=" + mfgDesc)
+      ].filter(Boolean);
+      uniq.push("• " + parts.join(" | "));
+    });
+    return "RRU/Board " + sid + " (" + uniq.length + " item unik):\n" + uniq.join("\n");
+  }
   function uiFinish(userQ, botText, spokenText, diagVal){
     if (typeof appendMessage === "function"){ appendMessage("user", userQ); appendMessage("bot", botText); }
     if (typeof setDiag === "function") setDiag("Snapshot v6", diagVal || "Multi-File");
@@ -1306,6 +1336,16 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
         const ms = Math.round(performance.now() - t0);
         uiFinish(q, "Files (" + st.files.length + "): " + st.files.join(", ") + "\nCounts: dapot=" + st.dapot + ", antena=" + st.antena + ", board=" + st.board + ", subrack=" + st.subrack + ", cabinet=" + st.cabinet + ", 2G/4G/5G=" + st.r2g + "/" + st.r4g + "/" + st.r5g + "\nHeaders board: " + (state.headers.board.join(", ") || "-") + "\nHeaders antena: " + (state.headers.antena.join(", ") || "-") + "\n(" + ms + " ms)", "Status snapshot siap.", ms + " ms");
         return;
+      }
+      if (sid && /\b(rru|mrru|board|modul\s*radio)\b/i.test(q) && !extractDeviceCode(q)){
+        const t0 = performance.now();
+        await ensureSnapshots(false);
+        const ans = querySiteRruBoard(sid);
+        if (ans){
+          const ms = Math.round(performance.now() - t0);
+          uiFinish(q, ans + "\n(" + ms + " ms)", "Data RRU " + sid + " siap.", sid + " RRU | " + ms + " ms");
+          return;
+        }
       }
       const code = extractDeviceCode(q);
       if (code && !/\b(analisa|analisis|kenapa|saran)\b/i.test(q)){
