@@ -560,5 +560,23 @@ if (abortStreak >= 3) {
       if (!document.hidden) refreshSyncStatus();
     });
   </script>
+<script>
+(function autoArmStandbyOnce(){
+  let armed = false;
+  function tryArm(ev){
+    if (armed) return;
+    if (ev && ev.target && ev.target.closest && ev.target.closest("button,a,input,select,textarea")) return;
+    const btns = Array.from(document.querySelectorAll("button"));
+    const standbyBtn = btns.find(b => /Standby\s*"Hai Bagong"/i.test(b.textContent || ""));
+    if (standbyBtn && !/ON/i.test(standbyBtn.textContent || "")) {
+      armed = true;
+      standbyBtn.click();
+    } else {
+      armed = true;
+    }
+  }
+  document.addEventListener("pointerdown", tryArm, { once: true });
+})();
+</script>
 </body>
 </html>
