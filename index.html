@@ -1382,5 +1382,141 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
 window.lastMicErr = window.lastMicErr ?? "";
 if (typeof globalThis.abortStreak === "undefined") globalThis.abortStreak = 0;
 </script>
+<script id="bagong-jarvis-bridge">
+(function(){
+  const DEFAULT_API = "https://std-increasingly-suzuki-advocacy.trycloudflare.com";
+  const DEFAULT_TOK = "06b65a671f963a1235716289ed85db302a7a38ea630f3d02";
+  const KEY_URL = "bagong_jarvis_url";
+  const KEY_TOK = "bagong_jarvis_token";
+
+  try {
+    const qp = new URLSearchParams(location.search);
+    const qApi = (qp.get("api") || qp.get("tunnel") || "").trim();
+    const qTok = (qp.get("token") || "").trim();
+    if (qApi) localStorage.setItem(KEY_URL, qApi.replace(/\/+$/, ""));
+    if (qTok) localStorage.setItem(KEY_TOK, qTok);
+    if (!localStorage.getItem(KEY_URL)) localStorage.setItem(KEY_URL, DEFAULT_API);
+    if (!localStorage.getItem(KEY_TOK)) localStorage.setItem(KEY_TOK, DEFAULT_TOK);
+  } catch (_) {}
+
+  function getApiUrl(){
+    try { return (localStorage.getItem(KEY_URL) || DEFAULT_API).trim().replace(/\/+$/, ""); }
+    catch (_) { return DEFAULT_API; }
+  }
+  function getToken(){
+    try { return (localStorage.getItem(KEY_TOK) || DEFAULT_TOK).trim(); }
+    catch (_) { return DEFAULT_TOK; }
+  }
+
+  function authHeaders(extra){
+    const tok = getToken();
+    const h = Object.assign({ "Content-Type": "application/json" }, extra || {});
+    if (tok) {
+      h["Authorization"] = "Bearer " + tok;
+      h["X-Jarvis-Token"] = tok;
+      h["X-Access-Token"] = tok;
+    }
+    return h;
+  }
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async function(input, init){
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    const api = getApiUrl();
+    if (!api || !url.includes("/macros/s/")) {
+      return origFetch(input, init);
+    }
+
+    let bodyObj = null;
+    try {
+      if (init && typeof init.body === "string") bodyObj = JSON.parse(init.body);
+    } catch (_) {}
+
+    const isGetContext = url.includes("action=get_context");
+    const action = bodyObj && bodyObj.action;
+
+    if (action === "chat") {
+      const r = await origFetch(api + "/chat", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          message: bodyObj.message || "",
+          session_id: bodyObj.session_id || "voice-default"
+        }),
+        signal: init && init.signal
+      });
+      const j = await r.json().catch(() => ({}));
+      const reply = j.full_reply || j.reply || j.response || j.answer || j.spoken_summary || "";
+      const norm = Object.assign({ ok: r.ok, full_reply: reply, spoken_summary: j.spoken_summary || reply }, j);
+      return new Response(JSON.stringify(norm), { status: r.status, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (action === "tts") {
+      const r = await origFetch(api + "/tts", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ text: bodyObj.text || "", voice: bodyObj.voice || "Charon" }),
+        signal: init && init.signal
+      });
+      if (r.ok) {
+        const ct = r.headers.get("content-type") || "";
+        if (ct.includes("audio/")) {
+          const buf = await r.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+          return new Response(JSON.stringify({ ok: true, audio_base64: btoa(bin), mime_type: ct.split(";")[0], voice: bodyObj.voice || "Charon" }), {
+            status: 200, headers: { "Content-Type": "application/json" }
+          });
+        }
+        return r;
+      }
+      return origFetch(input, init);
+    }
+
+    if (isGetContext) {
+      try {
+        const r = await origFetch(api + "/context", { headers: authHeaders(), signal: init && init.signal });
+        if (r.ok) return r;
+      } catch (_) {}
+    }
+
+    return origFetch(input, init);
+  };
+
+  function mountBar(){
+    if (document.getElementById("jarvisTunnelBar")) return;
+    const bar = document.createElement("div");
+    bar.id = "jarvisTunnelBar";
+    bar.style.cssText = "display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap;font-size:12px;";
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = getApiUrl();
+    inp.placeholder = "https://....trycloudflare.com";
+    inp.style.cssText = "flex:1;min-width:240px;padding:6px 9px;background:#0b1628;";
+    const btnSave = document.createElement("button");
+    btnSave.type = "button";
+    btnSave.textContent = "Simpan Tunnel";
+    btnSave.onclick = () => {
+      const v = inp.value.trim().replace(/\/+$/, "");
+      if (!v) return;
+      localStorage.setItem(KEY_URL, v);
+      if (typeof setDiag === "function") setDiag("Tunnel", v);
+    };
+    const btnTok = document.createElement("button");
+    btnTok.type = "button";
+    btnTok.textContent = "Set Token";
+    btnTok.onclick = () => {
+      const t = prompt("Masukkan JARVIS_ACCESS_TOKEN:", getToken());
+      if (t !== null && t.trim()) localStorage.setItem(KEY_TOK, t.trim());
+    };
+    bar.append(inp, btnSave, btnTok);
+    const controls = document.querySelector(".controls");
+    if (controls) controls.insertAdjacentElement("afterend", bar);
+  }
+  window.addEventListener("DOMContentLoaded", mountBar);
+  if (document.readyState !== "loading") mountBar();
+})();
+</script>
 </body>
 </html>
