@@ -1378,5 +1378,9 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
   setTimeout(() => { installHook(); ensureSnapshots(false).catch(() => {}); }, 1200);
 })();
 </script>
+<script id="bagong-mic-guard">
+window.lastMicErr = window.lastMicErr ?? "";
+if (typeof globalThis.abortStreak === "undefined") globalThis.abortStreak = 0;
+</script>
 </body>
 </html>
