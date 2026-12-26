@@ -1259,7 +1259,7 @@ window.BAGONG_NO_BROWSER_TTS_FALLBACK = true;
       ["ANTENA/ASSET", state.antena], ["DAPOT", state.dapot],
       ["RANSYS 5G", state.ransys["5G"]], ["RANSYS 4G", state.ransys["4G"]], ["RANSYS 2G", state.ransys["2G"]]
     ];
-    const hits = []; const sites = new Set();
+    hits.length = 0; sites.clear();
     pools.forEach(([lbl, arr]) => {
       (arr || []).forEach(r => {
         if (rx.test(JSON.stringify(r))){
